@@ -9,6 +9,7 @@ services:
     name: portfolio-manager-backend
     runtime: python
     plan: starter
+    numInstances: 1
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: python manage.py collectstatic --noinput && python manage.py migrate && python manage.py init_admin && gunicorn backend.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 2 --worker-class gthread --max-requests 500 --max-requests-jitter 50 --timeout 90 --worker-tmp-dir /dev/shm

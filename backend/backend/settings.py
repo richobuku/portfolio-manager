@@ -66,6 +66,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
+    'django.middleware.gzip.GZipMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',  # Add whitenoise for static files
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -104,7 +105,7 @@ _db_url = os.environ.get('DATABASE_URL', '')
 if _db_url and _db_url.startswith(('postgres://', 'postgresql://')):
     import dj_database_url
     DATABASES = {
-        'default': dj_database_url.parse(_db_url, conn_max_age=600)
+        'default': dj_database_url.parse(_db_url, conn_max_age=600, conn_health_checks=True)
     }
 else:
     DATABASES = {
