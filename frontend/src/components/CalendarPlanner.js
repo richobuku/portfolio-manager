@@ -271,8 +271,9 @@ export default function CalendarPlanner({
         }
       }
 
+      params.set('page_size', '200');
       const res = await axios.get(`${API_ENDPOINTS.PLANNED_VISITS}?${params.toString()}`, { headers: h(token) });
-      setVisits(res.data || []);
+      setVisits(Array.isArray(res.data) ? res.data : (res.data?.results || []));
 
       // Fetch summary KPIs
       const sumRes = await axios.get(PLANNED_VISITS_SUMMARY_URL(params.toString()), { headers: h(token) });

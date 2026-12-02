@@ -752,7 +752,7 @@ export default function BGEDashboard({ token, currentUser, onLogout }) {
   const fetchReports = useCallback(async () => {
     const h = { Authorization: `Bearer ${token}` };
     try {
-      const res = await axios.get(API_ENDPOINTS.REPORTS, { headers: h });
+      const res = await axios.get(`${API_ENDPOINTS.REPORTS}?page_size=200`, { headers: h });
       setReports(Array.isArray(res.data) ? res.data : res.data.results || []);
     } catch {
       notify('Failed to load reports', 'error');
@@ -786,7 +786,7 @@ export default function BGEDashboard({ token, currentUser, onLogout }) {
   const fetchWorkOrders = useCallback(async (retryCount = 0) => {
     const h = { Authorization: `Bearer ${token}` };
     try {
-      const res = await axios.get(API_ENDPOINTS.WORK_ORDERS, { headers: h, timeout: 60000 });
+      const res = await axios.get(`${API_ENDPOINTS.WORK_ORDERS}?page_size=200`, { headers: h, timeout: 60000 });
       setWorkOrders(Array.isArray(res.data) ? res.data : res.data.results || []);
     } catch (err) {
       const isNetworkOrColdStart = !err.response || err.message === 'Network Error' || err.code === 'ECONNABORTED' || err.response?.status >= 500;

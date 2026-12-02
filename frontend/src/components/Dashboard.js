@@ -301,6 +301,10 @@ export default function Dashboard({ token, currentUser, onLogout }) {
   const [woFilterBge, setWoFilterBge] = useState('');
   const [woFilterStatus, setWoFilterStatus] = useState('');
   const [woFilterType, setWoFilterType] = useState('');
+  const [woSearch, setWoSearch] = useState('');
+  const [woPage, setWoPage] = useState(0);
+  const [woRowsPerPage, setWoRowsPerPage] = useState(50);
+  const [woTotalCount, setWoTotalCount] = useState(0);
   const [woDialog, setWoDialog] = useState(false);
   const [woEditing, setWoEditing] = useState(null);
   const [woIssuing, setWoIssuing] = useState(null);
@@ -478,10 +482,11 @@ export default function Dashboard({ token, currentUser, onLogout }) {
   const [reportFilterVisitType, setReportFilterVisitType] = useState('');
   const [reportViewMode, setReportViewMode] = useState('grouped_bge'); // 'grouped_bge' | 'table' | 'cards'
   const [reportBgeSubView, setReportBgeSubView] = useState('by_msme'); // 'by_msme' | 'table'
-  const [reportRowsPerPage, setReportRowsPerPage] = useState(15);
+  const [reportRowsPerPage, setReportRowsPerPage] = useState(50);
   const [reportExpandedBges, setReportExpandedBges] = useState({});
   const [viewReport, setViewReport] = useState(null);
   const [reportPage, setReportPage] = useState(0);
+  const [reportTotalCount, setReportTotalCount] = useState(0);
 
   // ── Quarterly Report generator ────────────────────────────────────────────
   const [qrStart, setQrStart]         = useState('');
@@ -603,8 +608,8 @@ export default function Dashboard({ token, currentUser, onLogout }) {
         isStaff
           ? safeGet(API_ENDPOINTS.BGE_USERS)
           : Promise.resolve({ data: [] }),
-        safeGet(`${API_ENDPOINTS.REPORTS}?${reportParams}`),
-        safeGet(API_ENDPOINTS.GROUP_REPORTS),
+        safeGet(`${API_ENDPOINTS.REPORTS}?page=1&page_size=50`),
+        safeGet(`${API_ENDPOINTS.GROUP_REPORTS}?page_size=200`),
         safeGet(API_ENDPOINTS.PROGRAMME_GROUPS),
         safeGet(API_ENDPOINTS.ENTERPRISE_IMPROVEMENT_PLANS),
         safeGet(API_ENDPOINTS.FINANCIAL_IMPROVEMENT_PLANS),
@@ -631,6 +636,7 @@ export default function Dashboard({ token, currentUser, onLogout }) {
       setGroupReports(toArr(grRes.data));
       setReports(fetchedReports);
       setAllReports(fetchedReports);
+      setReportTotalCount(rRes.data?.count ?? fetchedReports.length);
       setTbipPlans(toArr(tbipRes.data));
       setFiapPlans(toArr(fiapRes.data));
       setFiapSummary(fiapSumRes.data || null);
@@ -691,9 +697,9 @@ export default function Dashboard({ token, currentUser, onLogout }) {
     if (section !== 'reports' || trReportsLoaded) return;
     const h = { Authorization: `Bearer ${token}` };
     Promise.all([
-      axios.get(API_ENDPOINTS.TRAINING_REPORTS, { headers: h }).catch(() => ({ data: [] })),
-      axios.get(API_ENDPOINTS.MENTOR_REPORTS, { headers: h }).catch(() => ({ data: [] })),
-      axios.get(API_ENDPOINTS.PARTICIPANT_TRAINING_REPORTS, { headers: h }).catch(() => ({ data: [] })),
+      axios.get(`${API_ENDPOINTS.TRAINING_REPORTS}?page_size=200`, { headers: h }).catch(() => ({ data: [] })),
+      axios.get(`${API_ENDPOINTS.MENTOR_REPORTS}?page_size=200`, { headers: h }).catch(() => ({ data: [] })),
+      axios.get(`${API_ENDPOINTS.PARTICIPANT_TRAINING_REPORTS}?page_size=200`, { headers: h }).catch(() => ({ data: [] })),
     ]).then(([trRes, mrRes, ptRes]) => {
       const toArr = d => Array.isArray(d) ? d : d.results || [];
       setAdminTrainingReports(toArr(trRes.data));
@@ -707,10 +713,15 @@ export default function Dashboard({ token, currentUser, onLogout }) {
   const fetchWorkOrders = useCallback(async (retryCount = 0) => {
     if (!token) return;
     const h = { Authorization: `Bearer ${token}` };
-    const params = {};
+    const params = {
+      page: woPage + 1,
+      page_size: woRowsPerPage,
+    };
     if (woFilterBge) params.bge = woFilterBge;
     if (woFilterStatus) params.status = woFilterStatus;
+    if (woFilterPaymentStatus) params.payment_status = woFilterPaymentStatus;
     if (woFilterType) params.work_order_type = woFilterType;
+    if (woSearch.trim()) params.search = woSearch.trim();
     if (retryCount === 0) {
       setWoLoading(true);
       setWoError('');
@@ -721,7 +732,9 @@ export default function Dashboard({ token, currentUser, onLogout }) {
         params,
         timeout: 60000,
       });
-      setWorkOrders(Array.isArray(res.data) ? res.data : res.data.results || []);
+      const items = Array.isArray(res.data) ? res.data : res.data.results || [];
+      setWorkOrders(items);
+      setWoTotalCount(res.data?.count ?? items.length);
       setWoLoading(false);
       setWoError('');
     } catch (err) {
@@ -735,17 +748,18 @@ export default function Dashboard({ token, currentUser, onLogout }) {
         return;
       }
       setWorkOrders([]);
+      setWoTotalCount(0);
       const msg = getErrorMessage(err, 'Failed to load work orders.');
       setWoError(msg);
       setWoLoading(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, woFilterBge, woFilterStatus, woFilterType]);
+  }, [token, woPage, woRowsPerPage, woFilterBge, woFilterStatus, woFilterPaymentStatus, woFilterType, woSearch]);
 
   const fetchWoSubmissions = useCallback(async () => {
     const h = { Authorization: `Bearer ${token}` };
     try {
-      const res = await axios.get(API_ENDPOINTS.WORK_ORDER_SUBMISSIONS, { headers: h });
+      const res = await axios.get(`${API_ENDPOINTS.WORK_ORDER_SUBMISSIONS}?page_size=200`, { headers: h });
       setWoSubmissions(Array.isArray(res.data) ? res.data : res.data.results || []);
     } catch {
       setWoSubmissions([]);
@@ -755,7 +769,7 @@ export default function Dashboard({ token, currentUser, onLogout }) {
   const fetchWoPayments = useCallback(async () => {
     const h = { Authorization: `Bearer ${token}` };
     try {
-      const res = await axios.get(API_ENDPOINTS.WORK_ORDER_PAYMENTS, { headers: h });
+      const res = await axios.get(`${API_ENDPOINTS.WORK_ORDER_PAYMENTS}?page_size=200`, { headers: h });
       setWoPayments(Array.isArray(res.data) ? res.data : res.data.results || []);
     } catch {
       setWoPayments([]);
@@ -765,7 +779,7 @@ export default function Dashboard({ token, currentUser, onLogout }) {
   const fetchWoAttachments = useCallback(async () => {
     const h = { Authorization: `Bearer ${token}` };
     try {
-      const res = await axios.get(API_ENDPOINTS.WORK_ORDER_ATTACHMENTS, { headers: h });
+      const res = await axios.get(`${API_ENDPOINTS.WORK_ORDER_ATTACHMENTS}?page_size=200`, { headers: h });
       setWoAttachments(Array.isArray(res.data) ? res.data : res.data.results || []);
     } catch {
       setWoAttachments([]);
@@ -858,23 +872,37 @@ export default function Dashboard({ token, currentUser, onLogout }) {
     return () => { clearTimeout(handle); controller.abort(); };
   }, [token, msmeSearch, filterType, filterSector, filterCohort, filterMsmeStatus, msmePage]);
 
-  // Same pattern for the Reports list — debounced + cancellable
+  // Reset reportPage when server-side report filters change
+  useEffect(() => {
+    setReportPage(0);
+  }, [reportFilterBge, reportFilterStatus, reportFilterPaymentStatus, reportFilterVisitType, reportSearch, reportSortBy, reportSortDir]);
+
+  // Server-side paginated + filtered Reports fetch — debounced + cancellable
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
     const handle = setTimeout(async () => {
       const h = { Authorization: `Bearer ${token}` };
       const params = new URLSearchParams();
+      params.append('page', String(reportPage + 1));
+      params.append('page_size', String(reportRowsPerPage));
       if (reportFilterBge) params.append('bge', reportFilterBge);
       if (reportFilterStatus) params.append('status', reportFilterStatus);
+      if (reportFilterPaymentStatus) params.append('payment_status', reportFilterPaymentStatus);
       if (reportFilterVisitType) params.append('visit_type', reportFilterVisitType);
+      if (reportSearch.trim()) params.append('search', reportSearch.trim());
+      if (reportSortBy) {
+        params.append('ordering', `${reportSortDir === 'desc' ? '-' : ''}${reportSortBy}`);
+      }
       try {
         const r = await axios.get(`${API_ENDPOINTS.REPORTS}?${params}`, {
           headers: h, signal: controller.signal,
         });
         const data = Array.isArray(r.data) ? r.data : (r.data.results || []);
+        const total = r.data?.count ?? data.length;
         setReports(data);
-        if (!reportFilterBge && !reportFilterStatus && !reportFilterVisitType) {
+        setReportTotalCount(total);
+        if (!reportFilterBge && !reportFilterStatus && !reportFilterPaymentStatus && !reportFilterVisitType && !reportSearch.trim() && reportPage === 0) {
           setAllReports(data);
         }
       } catch (e) {
@@ -882,9 +910,23 @@ export default function Dashboard({ token, currentUser, onLogout }) {
           setError('Failed to refresh reports.');
         }
       }
-    }, 300);
+    }, 250);
     return () => { clearTimeout(handle); controller.abort(); };
-  }, [token, reportFilterBge, reportFilterStatus, reportFilterVisitType]);
+  }, [token, reportPage, reportRowsPerPage, reportFilterBge, reportFilterStatus, reportFilterPaymentStatus, reportFilterVisitType, reportSearch, reportSortBy, reportSortDir]);
+
+  // Hydrate full report detail when opening View modal (list serializer omits heavy narrative fields)
+  const openViewReport = useCallback(async (r, msme, bge) => {
+    const base = { ...r, _msme: msme, _bgeName: r.bge_name || bge?.name };
+    setViewReport(base);
+    try {
+      const res = await axios.get(`${API_ENDPOINTS.REPORTS}${r.id}/`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setViewReport(prev => (prev && prev.id === r.id ? { ...res.data, _msme: msme, _bgeName: res.data.bge_name || bge?.name } : prev));
+    } catch {
+      // Keep list preview if detail fetch fails
+    }
+  }, [token]);
 
   // ── helpers ────────────────────────────────────────────────────────────────
   const fmt = (n) => new Intl.NumberFormat('en-UG', { style: 'currency', currency: 'UGX', maximumFractionDigits: 0 }).format(n || 0);
@@ -6292,7 +6334,7 @@ export default function Dashboard({ token, currentUser, onLogout }) {
         const renderReportActions = (r, msme, bge) => (
           <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'nowrap' }}>
             <Tooltip title="View report">
-              <IconButton size="small" color="primary" onClick={() => setViewReport({ ...r, _msme: msme, _bgeName: r.bge_name || bge.name })}>
+              <IconButton size="small" color="primary" onClick={() => openViewReport(r, msme, bge)}>
                 <Visibility fontSize="small" />
               </IconButton>
             </Tooltip>
@@ -6346,34 +6388,6 @@ export default function Dashboard({ token, currentUser, onLogout }) {
             if (reportFilterPaymentStatus === 'submitted' && r.payment_status !== 'submitted') return false;
             if (reportFilterPaymentStatus === 'unsubmitted' && !(!r.payment_status || r.payment_status === 'unsubmitted')) return false;
           }
-          if (reportSearch.trim()) {
-            const q = reportSearch.toLowerCase().trim();
-            const msmeObj = (allMsmes.length > 0 ? allMsmes : msmes).find(m => m.id === r.msme) || {};
-            const bgeObj  = experts.find(e => e.id === r.bge) || {};
-            const msmeName = (r.msme_name || msmeObj.business_name || '').toLowerCase();
-            const msmeCode = (r.msme_code || msmeObj.msme_code || '').toLowerCase();
-            const bgeName  = (r.bge_name || bgeObj.name || '').toLowerCase();
-            const bgeCode  = (bgeObj.bge_code || '').toLowerCase();
-            const vType    = (VISIT_LABELS[r.visit_type] || r.visit_type || '').toLowerCase();
-            const takeaway = (r.concrete_takeaway || '').toLowerCase();
-            const ach      = (r.key_achievement || '').toLowerCase();
-            const purpose  = (r.stated_purpose || r.visit_objectives || '').toLowerCase();
-            const notes    = (r.additional_notes || '').toLowerCase();
-            const ref      = (r.payment_reference || '').toLowerCase();
-
-            if (!msmeName.includes(q) &&
-                !msmeCode.includes(q) &&
-                !bgeName.includes(q) &&
-                !bgeCode.includes(q) &&
-                !vType.includes(q) &&
-                !takeaway.includes(q) &&
-                !ach.includes(q) &&
-                !purpose.includes(q) &&
-                !notes.includes(q) &&
-                !ref.includes(q)) {
-              return false;
-            }
-          }
           return true;
         });
 
@@ -6411,9 +6425,10 @@ export default function Dashboard({ token, currentUser, onLogout }) {
           return reportSortDir === 'desc' ? -cmp : cmp;
         });
 
-        const pagedReports = paginate(sortedReports, reportPage);
+        // Server already filtered, sorted, and paginated `reports` for the active page.
+        const pagedReports = sortedReports;
 
-        // Compute stats for selected BGE
+        // Compute stats for selected BGE (current page)
         const selectedBgeMsmes = new Set(filteredReports.map(r => r.msme)).size;
         const selectedBgeSubmitted = filteredReports.filter(r => r.status === 'submitted' || r.status === 'reviewed').length;
         const selectedBgePaid = filteredReports.filter(r => r.payment_status === 'confirmed' || r.payment_confirmed_by_bge).length;
@@ -6431,8 +6446,8 @@ export default function Dashboard({ token, currentUser, onLogout }) {
               title="Visit Reports"
               subtitle={
                 selectedBgeObj
-                  ? `${filteredReports.length} report${filteredReports.length === 1 ? '' : 's'} for ${selectedBgeObj.name} · ${sourceReports.length} total across all BGEs`
-                  : `${filteredReports.length} of ${sourceReports.length} total reports filed`
+                  ? `${reportTotalCount} report${reportTotalCount === 1 ? '' : 's'} for ${selectedBgeObj.name} (showing ${pagedReports.length})`
+                  : `${pagedReports.length} shown · ${reportTotalCount} total reports filed`
               }
             >
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
@@ -7102,10 +7117,10 @@ export default function Dashboard({ token, currentUser, onLogout }) {
                 </Table>
                 <TablePagination
                   component="div"
-                  count={sortedReports.length}
+                  count={reportTotalCount}
                   page={reportPage}
                   rowsPerPage={reportRowsPerPage}
-                  rowsPerPageOptions={[10, 15, 25, 50, 100]}
+                  rowsPerPageOptions={[15, 25, 50, 100, 200]}
                   onPageChange={(_, p) => setReportPage(p)}
                   onRowsPerPageChange={e => {
                     setReportRowsPerPage(parseInt(e.target.value, 10));
@@ -7208,10 +7223,10 @@ export default function Dashboard({ token, currentUser, onLogout }) {
                 )}
                 <TablePagination
                   component="div"
-                  count={sortedReports.length}
+                  count={reportTotalCount}
                   page={reportPage}
                   rowsPerPage={reportRowsPerPage}
-                  rowsPerPageOptions={[10, 15, 25, 50, 100]}
+                  rowsPerPageOptions={[15, 25, 50, 100, 200]}
                   onPageChange={(_, p) => setReportPage(p)}
                   onRowsPerPageChange={e => {
                     setReportRowsPerPage(parseInt(e.target.value, 10));
@@ -9151,7 +9166,7 @@ export default function Dashboard({ token, currentUser, onLogout }) {
 
     return (
     <Box>
-      <SectionHeader title="Work Orders" subtitle={`${workOrders.length} work orders`}>
+      <SectionHeader title="Work Orders" subtitle={`Showing ${filteredWorkOrders.length} of ${woTotalCount} work orders`}>
         <Button variant="outlined" color="primary" size="small" onClick={openPaDialog} sx={{ mr: 1 }}>🤝 Bulk Issue Permanent Assignee WOs (3x/Mo)</Button>
         <Button variant="outlined" size="small" onClick={openDuDialog} sx={{ mr: 1 }}>📊 Distribute Data Updates</Button>
         <Button variant="contained" startIcon={<Add />} size="small" onClick={openWoCreate}>New Work Order</Button>
@@ -9194,16 +9209,23 @@ export default function Dashboard({ token, currentUser, onLogout }) {
 
       {/* Filters */}
       <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2, display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+        <TextField
+          size="small"
+          label="Search WO #, BGE, Ref"
+          value={woSearch}
+          onChange={e => { const v = e.target.value; setWoSearch(v); setWoPage(0); }}
+          sx={{ flex: '1 1 180px', minWidth: 160 }}
+        />
         <FormControl size="small" sx={{ flex: '1 1 160px', minWidth: 0 }}>
           <InputLabel>Filter by BGE</InputLabel>
-          <Select value={woFilterBge} label="Filter by BGE" onChange={e => { const v = e.target.value; startTransition(() => setWoFilterBge(v)); }}>
+          <Select value={woFilterBge} label="Filter by BGE" onChange={e => { const v = e.target.value; startTransition(() => { setWoFilterBge(v); setWoPage(0); }); }}>
             <MenuItem value="">All BGEs</MenuItem>
             {experts.map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.bge_code})</MenuItem>)}
           </Select>
         </FormControl>
         <FormControl size="small" sx={{ flex: '1 1 110px', minWidth: 0 }}>
           <InputLabel>Status</InputLabel>
-          <Select value={woFilterStatus} label="Status" onChange={e => { const v = e.target.value; startTransition(() => setWoFilterStatus(v)); }}>
+          <Select value={woFilterStatus} label="Status" onChange={e => { const v = e.target.value; startTransition(() => { setWoFilterStatus(v); setWoPage(0); }); }}>
             <MenuItem value="">All</MenuItem>
             <MenuItem value="draft">Draft</MenuItem>
             <MenuItem value="issued">Issued</MenuItem>
@@ -9212,7 +9234,7 @@ export default function Dashboard({ token, currentUser, onLogout }) {
         </FormControl>
         <FormControl size="small" sx={{ flex: '1 1 150px', minWidth: 0 }}>
           <InputLabel>Payment Status</InputLabel>
-          <Select value={woFilterPaymentStatus} label="Payment Status" onChange={e => { const v = e.target.value; startTransition(() => setWoFilterPaymentStatus(v)); }}>
+          <Select value={woFilterPaymentStatus} label="Payment Status" onChange={e => { const v = e.target.value; startTransition(() => { setWoFilterPaymentStatus(v); setWoPage(0); }); }}>
             <MenuItem value="">All Payment Statuses</MenuItem>
             <MenuItem value="pending_submission">Pending Submission</MenuItem>
             <MenuItem value="submitted_for_payment">Submitted for Payment</MenuItem>
@@ -9222,7 +9244,7 @@ export default function Dashboard({ token, currentUser, onLogout }) {
         </FormControl>
         <FormControl size="small" sx={{ flex: '1 1 160px', minWidth: 0 }}>
           <InputLabel>Type</InputLabel>
-          <Select value={woFilterType || ''} label="Type" onChange={e => { const v = e.target.value; startTransition(() => setWoFilterType(v)); }}>
+          <Select value={woFilterType || ''} label="Type" onChange={e => { const v = e.target.value; startTransition(() => { setWoFilterType(v); setWoPage(0); }); }}>
             <MenuItem value="">All Types</MenuItem>
             <MenuItem value="permanent_assignee_support">Permanent Assignee Support (3x/Mo)</MenuItem>
             <MenuItem value="msme_support">MSME CRM &amp; Business Support</MenuItem>
@@ -9722,6 +9744,20 @@ export default function Dashboard({ token, currentUser, onLogout }) {
               </CardContent>
             </Card>
           ))}
+          <Paper variant="outlined" sx={{ mt: 1 }}>
+            <TablePagination
+              component="div"
+              count={woTotalCount}
+              page={woPage}
+              rowsPerPage={woRowsPerPage}
+              rowsPerPageOptions={[25, 50, 100, 200]}
+              onPageChange={(_, p) => setWoPage(p)}
+              onRowsPerPageChange={e => {
+                setWoRowsPerPage(parseInt(e.target.value, 10));
+                setWoPage(0);
+              }}
+            />
+          </Paper>
         </Box>
       )}
 

@@ -471,6 +471,9 @@ class MSMEGrowthSnapshot(models.Model):
         ordering = ['msme', 'snapshot_date']
         verbose_name        = 'Growth Snapshot'
         verbose_name_plural = 'Growth Snapshots'
+        indexes = [
+            models.Index(fields=['msme', 'snapshot_date'], name='idx_gsnap_msme_date'),
+        ]
 
     def __str__(self):
         return f"{self.msme.business_name} — {self.snapshot_date} ({self.get_source_display()})"
@@ -719,6 +722,10 @@ class TrainingReport(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['bge', 'status'], name='idx_tr_bge_status'),
+            models.Index(fields=['status', 'created_at'], name='idx_tr_status_created'),
+        ]
 
     def __str__(self):
         return f"Report: {self.session} ({self.status})"
@@ -760,6 +767,10 @@ class MentorTrainingReport(models.Model):
     class Meta:
         ordering = ['-created_at']
         unique_together = ('session', 'bge')
+        indexes = [
+            models.Index(fields=['bge', 'status'], name='idx_mr_bge_status'),
+            models.Index(fields=['status', 'created_at'], name='idx_mr_status_created'),
+        ]
 
     def __str__(self):
         return f"Mentor Report: {self.bge} @ {self.session} ({self.status})"
@@ -807,6 +818,10 @@ class BGEParticipantTrainingReport(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['bge', 'status'], name='idx_ptr_bge_status'),
+            models.Index(fields=['status', 'created_at'], name='idx_ptr_status_created'),
+        ]
 
     def __str__(self):
         return f"Participant Report: {self.bge} — {self.training_title} ({self.status})"
@@ -1058,6 +1073,12 @@ class MSMEReport(models.Model):
     class Meta:
         ordering = ['-visit_date', '-created_at', '-id']
         verbose_name = "MSME Report"
+        indexes = [
+            models.Index(fields=['bge', 'status'], name='idx_msmerep_bge_status'),
+            models.Index(fields=['status', 'created_at'], name='idx_msmerep_status_created'),
+            models.Index(fields=['payment_status'], name='idx_msmerep_payment_status'),
+            models.Index(fields=['visit_date'], name='idx_msmerep_visit_date'),
+        ]
 
     def __str__(self):
         return f"{self.visit_type} report — {self.msme.business_name} by {self.bge.name} ({self.visit_date})"
@@ -1141,6 +1162,10 @@ class GroupReport(models.Model):
     class Meta:
         ordering = ['-visit_date', '-created_at']
         verbose_name = "Group Report"
+        indexes = [
+            models.Index(fields=['status', 'created_at'], name='idx_grprep_status_created'),
+            models.Index(fields=['payment_status'], name='idx_grprep_payment_status'),
+        ]
 
     def __str__(self):
         sess = f" S{self.session_number}" if self.session_number else ''
@@ -1355,6 +1380,11 @@ class WorkOrder(models.Model):
         ordering = ['-issue_date', '-created_at']
         verbose_name = "Work Order"
         verbose_name_plural = "Work Orders"
+        indexes = [
+            models.Index(fields=['bge', 'status'], name='idx_wo_bge_status'),
+            models.Index(fields=['status', 'created_at'], name='idx_wo_status_created'),
+            models.Index(fields=['payment_status'], name='idx_wo_payment_status'),
+        ]
 
     def __str__(self):
         return self.work_order_number or f"WO-{self.pk}"
@@ -1674,6 +1704,10 @@ class WorkOrderSubmission(models.Model):
         ordering = ['-created_at']
         verbose_name = "Timesheet & Invoice Submission"
         verbose_name_plural = "Timesheet & Invoice Submissions"
+        indexes = [
+            models.Index(fields=['bge', 'created_at'], name='idx_wosub_bge_created'),
+            models.Index(fields=['work_order', 'created_at'], name='idx_wosub_wo_created'),
+        ]
 
     def __str__(self):
         return f"{self.bge.name} — {self.work_order.work_order_number} ({self.created_at:%Y-%m-%d})"
@@ -1732,6 +1766,9 @@ class WorkOrderPayment(models.Model):
         ordering = ['-payment_date', '-created_at']
         verbose_name = "Work Order Payment"
         verbose_name_plural = "Work Order Payments"
+        indexes = [
+            models.Index(fields=['work_order', 'payment_date'], name='idx_wopay_wo_date'),
+        ]
 
     def __str__(self):
         return f"{self.work_order.work_order_number} — UGX {self.amount:,.0f} on {self.payment_date}"

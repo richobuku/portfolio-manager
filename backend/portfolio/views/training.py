@@ -390,6 +390,7 @@ class TrainingTopicViewSet(viewsets.ModelViewSet):
     queryset = TrainingTopic.objects.all()
     serializer_class = TrainingTopicSerializer
     permission_classes = [IsAuthenticated]
+    pagination_class = None
 
 
 class TrainingFacilitationAssignmentViewSet(viewsets.ModelViewSet):
@@ -463,6 +464,7 @@ class VisitReportTemplateViewSet(viewsets.ModelViewSet):
     """CRUD for visit report templates. List is public (authenticated); CUD is admin-only."""
     serializer_class = VisitReportTemplateSerializer
     permission_classes = [IsAuthenticated]
+    pagination_class = None
 
     def get_queryset(self):
         qs = VisitReportTemplate.objects.all()

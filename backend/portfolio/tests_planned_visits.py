@@ -55,7 +55,8 @@ class PlannedVisitTests(TestCase):
         # List
         list_res = self.client.get('/api/planned-visits/')
         self.assertEqual(list_res.status_code, 200)
-        self.assertEqual(len(list_res.data), 1)
+        items = list_res.data['results'] if isinstance(list_res.data, dict) else list_res.data
+        self.assertEqual(len(items), 1)
 
     def test_mark_missed_requires_reason(self):
         visit = PlannedVisit.objects.create(

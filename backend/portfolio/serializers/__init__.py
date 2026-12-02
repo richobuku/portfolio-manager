@@ -8,17 +8,27 @@ from .training import (
     VisitReportTemplateSerializer,
     TrainingFacilitationAssignmentSerializer,
     TrainingReportSerializer,
+    TrainingReportListSerializer,
     AnnualReviewReportSerializer,
     MentorTrainingReportSerializer,
+    MentorTrainingReportListSerializer,
     BGEParticipantTrainingReportSerializer,
 )
 from .visit_reports import (
     MSMEReportSerializer,
+    MSMEReportListSerializer,
     GroupReportSerializer,
+    GroupReportListSerializer,
     GroupReportContributionSerializer,
     GroupReportAttendanceSerializer,
 )
-from .work_orders import WorkOrderSerializer, WorkOrderSubmissionSerializer, WorkOrderPaymentSerializer, WorkOrderAttachmentSerializer
+from .work_orders import (
+    WorkOrderSerializer,
+    WorkOrderListSerializer,
+    WorkOrderSubmissionSerializer,
+    WorkOrderPaymentSerializer,
+    WorkOrderAttachmentSerializer,
+)
 from .tshirt import TshirtReceiptEntrySerializer, TshirtReceiptSerializer
 from .communications import ScheduledMessageSerializer
 from .planned_visits import PlannedVisitSerializer

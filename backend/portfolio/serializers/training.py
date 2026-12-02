@@ -207,18 +207,39 @@ class TrainingReportSerializer(serializers.ModelSerializer):
         ]
 
 
+class TrainingReportListSerializer(serializers.ModelSerializer):
+    """Lightweight list serializer for Training Reports (omits full attendance/mentor arrays)."""
+    session_title    = serializers.CharField(source='session.title', read_only=True)
+    session_date     = serializers.DateField(source='session.date', read_only=True)
+    session_end_date = serializers.DateField(source='session.end_date', read_only=True, allow_null=True)
+    session_location = serializers.CharField(source='session.location', read_only=True)
+    bge_name         = serializers.CharField(source='bge.name', read_only=True, allow_null=True)
+    total_participants = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model  = TrainingReport
+        fields = '__all__'
+        read_only_fields = ['created_at', 'updated_at', 'submitted_at']
+
+
 class AnnualReviewReportSerializer(serializers.ModelSerializer):
     bge_name    = serializers.CharField(source='bge.name', read_only=True)
     msme_count  = serializers.SerializerMethodField()
     msmes_detail = serializers.SerializerMethodField()
+    has_submitted_pdf = serializers.SerializerMethodField()
 
     class Meta:
         model  = AnnualReviewReport
-        fields = '__all__'
+        exclude = ('submitted_pdf_data',)
         read_only_fields = ['bge', 'created_at', 'updated_at', 'submitted_at']
 
+    def get_has_submitted_pdf(self, obj):
+        if hasattr(obj, 'annotated_has_submitted_pdf'):
+            return bool(obj.annotated_has_submitted_pdf)
+        return False
+
     def get_msme_count(self, obj):
-        return obj.msmes_reviewed.count()
+        return len(list(obj.msmes_reviewed.all()))
 
     def get_msmes_detail(self, obj):
         return [
@@ -242,7 +263,10 @@ class MentorTrainingReportSerializer(serializers.ModelSerializer):
         read_only_fields = ['bge', 'created_at', 'updated_at', 'submitted_at']
 
     def get_lead_bge_name(self, obj):
-        lead = obj.session.facilitation_assignments.filter(role='lead').select_related('bge').first()
+        lead = next(
+            (a for a in obj.session.facilitation_assignments.all() if a.role == 'lead'),
+            None,
+        )
         return lead.bge.name if lead and lead.bge_id else None
 
     def get_session_msmes(self, obj):
@@ -260,10 +284,31 @@ class MentorTrainingReportSerializer(serializers.ModelSerializer):
                 'gender': a.gender,
                 'age_group': a.age_group,
                 'present': a.present,
-                'msme_name': a.msme.business_name if a.msme else '',
+                'msme_name': a.msme.business_name if a.msme_id else '',
             }
-            for a in obj.session.attendances.order_by('attendee_name')
+            for a in sorted(obj.session.attendances.all(), key=lambda x: x.attendee_name or '')
         ]
+
+
+class MentorTrainingReportListSerializer(serializers.ModelSerializer):
+    """Lightweight list serializer for Mentor Training Reports."""
+    bge_name         = serializers.CharField(source='bge.name', read_only=True, allow_null=True)
+    session_title    = serializers.CharField(source='session.title', read_only=True)
+    session_date     = serializers.DateField(source='session.date', read_only=True)
+    session_location = serializers.CharField(source='session.location', read_only=True)
+    lead_bge_name    = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = MentorTrainingReport
+        fields = '__all__'
+        read_only_fields = ['bge', 'created_at', 'updated_at', 'submitted_at']
+
+    def get_lead_bge_name(self, obj):
+        lead = next(
+            (a for a in obj.session.facilitation_assignments.all() if a.role == 'lead'),
+            None,
+        )
+        return lead.bge.name if lead and lead.bge_id else None
 
 
 class BGEParticipantTrainingReportSerializer(serializers.ModelSerializer):

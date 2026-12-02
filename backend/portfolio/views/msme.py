@@ -30,6 +30,7 @@ class CohortViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
     queryset = Cohort.objects.all()
     serializer_class = CohortSerializer
     permission_classes = [IsAuthenticated]
+    pagination_class = None
 
     def get_queryset(self):
         # Annotate msme_count at DB level so CohortSerializer.get_msme_count
@@ -48,6 +49,7 @@ class ProgrammeGroupViewSet(viewsets.ModelViewSet):
     queryset = ProgrammeGroup.objects.all()
     serializer_class = None  # defined below via import
     permission_classes = [IsAuthenticated]
+    pagination_class = None
 
     def get_queryset(self):
         # Annotate msme_count at DB level so ProgrammeGroupSerializer.get_msme_count
@@ -89,11 +91,28 @@ class MSMEGrowthSnapshotViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        qs = MSMEGrowthSnapshot.objects.select_related('msme', 'collected_by').order_by('snapshot_date')
+        from django.db.models import Q
+        qs = MSMEGrowthSnapshot.objects.select_related('msme', 'collected_by').order_by('-snapshot_date', '-id')
         msme_id = self.request.query_params.get('msme')
         bge_id  = self.request.query_params.get('bge')
+        source  = self.request.query_params.get('source')
+        date_from = self.request.query_params.get('date_from')
+        date_to   = self.request.query_params.get('date_to')
+        search    = (self.request.query_params.get('search') or '').strip()
         if msme_id:
             qs = qs.filter(msme_id=msme_id)
+        if source:
+            qs = qs.filter(source=source)
+        if date_from:
+            qs = qs.filter(snapshot_date__gte=date_from)
+        if date_to:
+            qs = qs.filter(snapshot_date__lte=date_to)
+        if search:
+            qs = qs.filter(
+                Q(msme__business_name__icontains=search) |
+                Q(msme__msme_code__icontains=search) |
+                Q(collected_by__name__icontains=search)
+            )
         if bge_id:
             # Security: non-admin users can only query their own BGE data (IDOR fix)
             user = self.request.user

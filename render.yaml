@@ -11,7 +11,7 @@ services:
     plan: starter
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: python manage.py collectstatic --noinput && python manage.py migrate && python manage.py init_admin && gunicorn backend.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --worker-class gthread --max-requests 1000 --max-requests-jitter 100 --timeout 120
+    startCommand: python manage.py collectstatic --noinput && python manage.py migrate && python manage.py init_admin && gunicorn backend.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 2 --worker-class gthread --max-requests 500 --max-requests-jitter 50 --timeout 90 --worker-tmp-dir /dev/shm
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
@@ -49,7 +49,7 @@ services:
         sync: false
       - key: EMAIL_REPLY_TO
         value: richard.obuku@gopa.eu
-    healthCheckPath: /api/health/
+    healthCheckPath: /health/
     autoDeploy: true
 
   - type: cron
