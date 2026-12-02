@@ -19,6 +19,12 @@ class WorkOrderSerializer(serializers.ModelSerializer):
     amount_due       = serializers.SerializerMethodField()
     total_paid       = serializers.SerializerMethodField()
     outstanding      = serializers.SerializerMethodField()
+    has_signed_pdf   = serializers.SerializerMethodField()
+
+    def get_has_signed_pdf(self, obj):
+        if hasattr(obj, 'annotated_has_signed_pdf'):
+            return bool(obj.annotated_has_signed_pdf)
+        return bool(obj.signed_pdf)
 
     def get_supported_bge_name(self, obj):
         try:
@@ -72,7 +78,7 @@ class WorkOrderSerializer(serializers.ModelSerializer):
             return 0
 
     def get_total_paid(self, obj):
-        if hasattr(obj, 'annotated_total_paid') and obj.annotated_total_paid is not None:
+        if hasattr(obj, 'annotated_total_paid'):
             return float(obj.annotated_total_paid or 0)
         from django.db.models import Sum
         try:
@@ -91,7 +97,6 @@ class WorkOrderSerializer(serializers.ModelSerializer):
         snapshot = getattr(obj, 'msme_ids_snapshot', None)
         if not snapshot:
             return []
-        from ..models import MSME
         try:
             if isinstance(snapshot, str):
                 import json
@@ -104,6 +109,11 @@ class WorkOrderSerializer(serializers.ModelSerializer):
             clean_ids = [int(x) for x in snapshot if str(x).isdigit()]
             if not clean_ids:
                 return []
+            # Fast path: batch-prefetched lookup dict injected by WorkOrderViewSet.list()
+            msme_lookup = self.context.get('msme_lookup')
+            if msme_lookup is not None:
+                return [msme_lookup[mid] for mid in clean_ids if mid in msme_lookup]
+            from ..models import MSME
             return [
                 {
                     'id': m['id'],
@@ -131,8 +141,16 @@ class WorkOrderSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = WorkOrder
-        fields = '__all__'
+        # Never expose signed_pdf_data (bytea) in list or detail JSON.
+        exclude = ('signed_pdf_data',)
         read_only_fields = ['work_order_number', 'created_at', 'updated_at', 'created_by']
+
+
+class WorkOrderListSerializer(WorkOrderSerializer):
+    """Lightweight list serializer for WorkOrder — excludes bytea and heavy free-text fields."""
+
+    class Meta(WorkOrderSerializer.Meta):
+        exclude = ('signed_pdf_data',)
 
 
 class WorkOrderSubmissionSerializer(serializers.ModelSerializer):
@@ -160,15 +178,19 @@ class WorkOrderSubmissionSerializer(serializers.ModelSerializer):
         ]
 
     def get_uploaded_by_name(self, obj):
-        if not obj.uploaded_by:
+        if not obj.uploaded_by_id:
             return None
         return obj.uploaded_by.get_full_name().strip() or obj.uploaded_by.username
 
     def get_has_timesheet(self, obj):
-        return bool(obj.timesheet_data)
+        if hasattr(obj, 'annotated_has_timesheet'):
+            return bool(obj.annotated_has_timesheet)
+        return bool(obj.timesheet_filename or obj.timesheet_file)
 
     def get_has_invoice(self, obj):
-        return bool(obj.invoice_data)
+        if hasattr(obj, 'annotated_has_invoice'):
+            return bool(obj.annotated_has_invoice)
+        return bool(obj.invoice_filename or obj.invoice_file)
 
 
 class WorkOrderAttachmentSerializer(serializers.ModelSerializer):

@@ -8,15 +8,21 @@ class MSMEReportSerializer(serializers.ModelSerializer):
     bge_name      = serializers.CharField(source='bge.name',           read_only=True)
     template_name = serializers.SerializerMethodField()
     payment_submitted_by_name = serializers.SerializerMethodField()
+    has_submitted_pdf = serializers.SerializerMethodField()
 
     def get_template_name(self, obj):
         return obj.template.name if obj.template_id else None
 
     def get_payment_submitted_by_name(self, obj):
-        if not obj.payment_submitted_by:
+        if not obj.payment_submitted_by_id:
             return None
         name = obj.payment_submitted_by.get_full_name().strip()
         return name or obj.payment_submitted_by.username
+
+    def get_has_submitted_pdf(self, obj):
+        if hasattr(obj, 'annotated_has_submitted_pdf'):
+            return bool(obj.annotated_has_submitted_pdf)
+        return bool(obj.submitted_pdf)
 
     def to_internal_value(self, data):
         data = data.copy() if hasattr(data, 'copy') else dict(data)
@@ -31,8 +37,33 @@ class MSMEReportSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MSMEReport
-        fields = '__all__'
+        # Never expose submitted_pdf_data (bytea) in list or detail JSON.
+        # Serve PDFs exclusively via the streaming /pdf/ endpoint.
+        exclude = ('submitted_pdf_data',)
         read_only_fields = ['bge', 'created_at', 'updated_at']
+
+
+class MSMEReportListSerializer(MSMEReportSerializer):
+    """Lightweight list serializer — omits heavy narrative TextFields and bytea."""
+
+    class Meta(MSMEReportSerializer.Meta):
+        exclude = (
+            'submitted_pdf_data',
+            'business_overview',
+            'challenges_identified',
+            'recommendations',
+            'action_plan',
+            'next_steps',
+            'additional_notes',
+            'advice_delivered',
+            'concrete_takeaway',
+            'msme_visible_next_step',
+            'data_collection_challenges',
+            'owner_certainty_observation',
+            'visit_objectives',
+            'tools_provided',
+            'stated_purpose',
+        )
 
 
 class GroupReportSerializer(serializers.ModelSerializer):
@@ -46,7 +77,7 @@ class GroupReportSerializer(serializers.ModelSerializer):
     contributions_detail = serializers.SerializerMethodField()
 
     def get_payment_submitted_by_name(self, obj):
-        if not obj.payment_submitted_by:
+        if not obj.payment_submitted_by_id:
             return None
         name = obj.payment_submitted_by.get_full_name().strip()
         return name or obj.payment_submitted_by.username
@@ -58,12 +89,14 @@ class GroupReportSerializer(serializers.ModelSerializer):
                             'submitted_at', 'approved_at']
 
     def get_msme_count(self, obj):
-        return obj.msmes_supported.count()
+        if hasattr(obj, 'annotated_msme_count'):
+            return obj.annotated_msme_count
+        return len(list(obj.msmes_supported.all()))
 
     def get_msmes_detail(self, obj):
         return [
             {'id': m.id, 'business_name': m.business_name, 'msme_code': m.msme_code}
-            for m in obj.msmes_supported.all()[:50]
+            for m in list(obj.msmes_supported.all())[:50]
         ]
 
     def get_attendees_detail(self, obj):
@@ -73,20 +106,32 @@ class GroupReportSerializer(serializers.ModelSerializer):
         ]
 
     def get_contributions_detail(self, obj):
-        # Light summary so the team lead's dialog can render contribution cards
-        # without a second round-trip; the dedicated contribution endpoint
-        # serves the full notes when the lead clicks one.
+        # Iterate prefetched obj.contributions.all() so we don't trigger N+1 queries.
         return [
             {
                 'id':              c.id,
                 'bge_id':          c.bge_id,
-                'bge_name':        c.bge.name,
+                'bge_name':        c.bge.name if c.bge_id else '',
                 'updated_at':      c.updated_at.isoformat() if c.updated_at else None,
                 'has_notes':       bool((c.notes or '').strip()),
-                'msmes_observed':  list(c.msmes_observed.values_list('id', flat=True)),
+                'msmes_observed':  [m.id for m in c.msmes_observed.all()],
             }
-            for c in obj.contributions.select_related('bge').prefetch_related('msmes_observed')
+            for c in obj.contributions.all()
         ]
+
+
+class GroupReportListSerializer(GroupReportSerializer):
+    """Lightweight list serializer for Group Reports."""
+
+    class Meta(GroupReportSerializer.Meta):
+        fields = None
+        exclude = (
+            'challenges_identified',
+            'interventions_delivered',
+            'outcomes_achieved',
+            'next_steps',
+            'additional_notes',
+        )
 
 
 class GroupReportContributionSerializer(serializers.ModelSerializer):

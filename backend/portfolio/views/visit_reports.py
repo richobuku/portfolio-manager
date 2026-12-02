@@ -4,7 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied
-from django.db.models import Q
+from django.db.models import Q, Case, When, Value, BooleanField, Count
 from django.http import HttpResponse
 
 from ..models import (
@@ -12,12 +12,14 @@ from ..models import (
     MSMEGrowthSnapshot,
 )
 from ..serializers import (
-    MSMEReportSerializer, GroupReportSerializer,
+    MSMEReportSerializer, MSMEReportListSerializer,
+    GroupReportSerializer, GroupReportListSerializer,
     GroupReportContributionSerializer, GroupReportAttendanceSerializer,
 )
 from .mixins import (
     ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin,
     _managed_groups, _is_viewer, _is_programme_manager, _safe_filename,
+    _streaming_file_response,
 )
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,11 @@ logger = logging.getLogger(__name__)
 class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, viewsets.ModelViewSet):
     serializer_class = MSMEReportSerializer
     permission_classes = [IsAuthenticated]
+
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return MSMEReportListSerializer
+        return MSMEReportSerializer
 
     def get_queryset(self):
         user = self.request.user
@@ -43,6 +50,16 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
             except Exception:
                 qs = MSMEReport.objects.none()
 
+        # Never load submitted_pdf_data (bytea) into list/detail queries
+        qs = qs.defer('submitted_pdf_data').annotate(
+            annotated_has_submitted_pdf=Case(
+                When(submitted_pdf_data__isnull=False, then=Value(True)),
+                When(~Q(submitted_pdf='') & Q(submitted_pdf__isnull=False), then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        )
+
         msme_id = self.request.query_params.get('msme')
         if msme_id:
             qs = qs.filter(msme_id=msme_id)
@@ -52,9 +69,36 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
         report_status = self.request.query_params.get('status')
         if report_status:
             qs = qs.filter(status=report_status)
+        payment_status = self.request.query_params.get('payment_status')
+        if payment_status:
+            if payment_status == 'confirmed':
+                qs = qs.filter(Q(payment_status='confirmed') | Q(payment_confirmed_by_bge=True))
+            else:
+                qs = qs.filter(payment_status=payment_status)
         visit_type = self.request.query_params.get('visit_type')
         if visit_type:
             qs = qs.filter(visit_type=visit_type)
+        date_from = self.request.query_params.get('date_from')
+        if date_from:
+            qs = qs.filter(visit_date__gte=date_from)
+        date_to = self.request.query_params.get('date_to')
+        if date_to:
+            qs = qs.filter(visit_date__lte=date_to)
+        search = (self.request.query_params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(
+                Q(msme__business_name__icontains=search) |
+                Q(msme__msme_code__icontains=search) |
+                Q(bge__name__icontains=search) |
+                Q(bge__bge_code__icontains=search) |
+                Q(support_provided__icontains=search) |
+                Q(key_achievement__icontains=search) |
+                Q(concrete_takeaway__icontains=search) |
+                Q(additional_notes__icontains=search) |
+                Q(payment_reference__icontains=search)
+            )
+
+        qs = qs.select_related('msme', 'bge', 'template', 'payment_submitted_by')
 
         ordering = self.request.query_params.get('ordering')
         if ordering:
@@ -77,9 +121,9 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
                 '-visit_type': ['-visit_type', '-visit_date'],
             }
             if ordering in allowed_ordering:
-                return qs.select_related('msme', 'bge').order_by(*allowed_ordering[ordering])
+                return qs.order_by(*allowed_ordering[ordering])
 
-        return qs.select_related('msme', 'bge').order_by('-visit_date', '-id')
+        return qs.order_by('-visit_date', '-id')
 
     def perform_create(self, serializer):
         from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -590,17 +634,17 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
         report = self.get_object()
         fname = _safe_filename(f"MSMEReport_{report.msme.business_name[:30].replace(' ', '_')}_{report.visit_date}.pdf")
         disposition = 'attachment' if request.query_params.get('dl') else 'inline'
+        # Fetch only the single row's stored PDF bytes if present
+        pdf_bytes = MSMEReport.objects.filter(pk=report.pk).values_list('submitted_pdf_data', flat=True).first()
+        if pdf_bytes:
+            return _streaming_file_response(bytes(pdf_bytes), 'application/pdf', fname, disposition=disposition)
         if report.submitted_pdf:
             try:
-                resp = HttpResponse(report.submitted_pdf.read(), content_type='application/pdf')
-                resp['Content-Disposition'] = f'{disposition}; filename="{fname}"'
-                return resp
+                return _streaming_file_response(report.submitted_pdf.read(), 'application/pdf', fname, disposition=disposition)
             except Exception as e:
                 logger.warning('Stored MSME report PDF unreadable (report id=%s), regenerating: %s', report.id, e)
         buf = render_msme_report(report)
-        resp = HttpResponse(buf.read(), content_type='application/pdf')
-        resp['Content-Disposition'] = f'{disposition}; filename="{fname}"'
-        return resp
+        return _streaming_file_response(buf.read(), 'application/pdf', fname, disposition=disposition)
 
     @action(detail=False, methods=['post'], url_path='submit-for-payment')
     def submit_for_payment(self, request):
@@ -721,6 +765,11 @@ class GroupReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, vie
     serializer_class = GroupReportSerializer
     permission_classes = [IsAuthenticated]
 
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return GroupReportListSerializer
+        return GroupReportSerializer
+
     def get_queryset(self):
         user = self.request.user
         group_ids = _managed_groups(user)
@@ -742,13 +791,42 @@ class GroupReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, vie
         gid = self.request.query_params.get('group')
         if gid:
             qs = qs.filter(group_id=gid)
+        bge_id = self.request.query_params.get('bge')
+        if bge_id:
+            qs = qs.filter(Q(team_lead_id=bge_id) | Q(attendees__id=bge_id)).distinct()
         sid = self.request.query_params.get('session_number')
         if sid:
             qs = qs.filter(session_number=sid)
         st = self.request.query_params.get('status')
         if st:
             qs = qs.filter(status=st)
-        return qs.select_related('group', 'team_lead').prefetch_related('msmes_supported').order_by('-visit_date', '-id')
+        payment_status = self.request.query_params.get('payment_status')
+        if payment_status:
+            qs = qs.filter(payment_status=payment_status)
+        date_from = self.request.query_params.get('date_from')
+        if date_from:
+            qs = qs.filter(visit_date__gte=date_from)
+        date_to = self.request.query_params.get('date_to')
+        if date_to:
+            qs = qs.filter(visit_date__lte=date_to)
+        search = (self.request.query_params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(
+                Q(group__name__icontains=search) |
+                Q(team_lead__name__icontains=search) |
+                Q(session_overview__icontains=search)
+            )
+        return (
+            qs.select_related('group', 'team_lead', 'payment_submitted_by')
+            .prefetch_related(
+                'msmes_supported',
+                'attendees',
+                'contributions__bge',
+                'contributions__msmes_observed',
+            )
+            .annotate(annotated_msme_count=Count('msmes_supported', distinct=True))
+            .order_by('-visit_date', '-id')
+        )
 
     def _user_can_write_for_group(self, user, group):
         if user.is_staff or user.is_superuser:

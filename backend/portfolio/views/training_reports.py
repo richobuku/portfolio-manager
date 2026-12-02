@@ -1,5 +1,5 @@
 import logging
-from django.db.models import Q
+from django.db.models import Q, Case, When, Value, BooleanField
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -10,7 +10,9 @@ from django.utils import timezone
 
 from ..models import TrainingReport, AnnualReviewReport, MentorTrainingReport, BGEParticipantTrainingReport
 from ..serializers import (
-    TrainingReportSerializer, AnnualReviewReportSerializer, MentorTrainingReportSerializer,
+    TrainingReportSerializer, TrainingReportListSerializer,
+    AnnualReviewReportSerializer,
+    MentorTrainingReportSerializer, MentorTrainingReportListSerializer,
     BGEParticipantTrainingReportSerializer,
 )
 from .mixins import (
@@ -30,10 +32,15 @@ class TrainingReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, 
     serializer_class   = TrainingReportSerializer
     permission_classes = [IsAuthenticated]
 
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return TrainingReportListSerializer
+        return TrainingReportSerializer
+
     def get_queryset(self):
         user = self.request.user
         qs = TrainingReport.objects.select_related('session', 'bge')
-        if user.is_staff or user.is_superuser:
+        if user.is_staff or user.is_superuser or _is_viewer(user):
             pass
         elif _is_programme_manager(user):
             group_ids = _managed_groups(user) or []
@@ -55,7 +62,23 @@ class TrainingReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, 
         session_id = self.request.query_params.get('session')
         if session_id:
             qs = qs.filter(session_id=session_id)
-        return qs
+        st = self.request.query_params.get('status')
+        if st:
+            qs = qs.filter(status=st)
+        date_from = self.request.query_params.get('date_from')
+        if date_from:
+            qs = qs.filter(session__date__gte=date_from)
+        date_to = self.request.query_params.get('date_to')
+        if date_to:
+            qs = qs.filter(session__date__lte=date_to)
+        search = (self.request.query_params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(
+                Q(session__title__icontains=search) |
+                Q(session__location__icontains=search) |
+                Q(bge__name__icontains=search)
+            )
+        return qs.order_by('-session__date', '-id')
 
     def create(self, request, *args, **kwargs):
         session_id = request.data.get('session')
@@ -150,7 +173,22 @@ class AnnualReviewReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMix
         status_filter = self.request.query_params.get('status')
         if status_filter:
             qs = qs.filter(status=status_filter)
-        return qs.select_related('bge').prefetch_related('msmes_reviewed')
+        bge_id = self.request.query_params.get('bge')
+        if bge_id:
+            qs = qs.filter(bge_id=bge_id)
+        return (
+            qs.defer('submitted_pdf_data')
+            .annotate(
+                annotated_has_submitted_pdf=Case(
+                    When(submitted_pdf_data__isnull=False, then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                )
+            )
+            .select_related('bge')
+            .prefetch_related('msmes_reviewed')
+            .order_by('-created_at', '-id')
+        )
 
     def perform_create(self, serializer):
         bge = None
@@ -176,15 +214,21 @@ class MentorTrainingReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyM
     serializer_class   = MentorTrainingReportSerializer
     permission_classes = [IsAuthenticated]
 
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return MentorTrainingReportListSerializer
+        return MentorTrainingReportSerializer
+
     def get_queryset(self):
         user = self.request.user
         qs = MentorTrainingReport.objects.select_related(
             'session', 'bge'
         ).prefetch_related(
-            'session__businesses', 'session__attendances',
             'session__facilitation_assignments__bge',
         )
-        if user.is_staff or user.is_superuser:
+        if self.action != 'list':
+            qs = qs.prefetch_related('session__businesses', 'session__attendances__msme')
+        if user.is_staff or user.is_superuser or _is_viewer(user):
             pass
         elif _is_programme_manager(user):
             group_ids = _managed_groups(user) or []
@@ -199,7 +243,23 @@ class MentorTrainingReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyM
         bge_id = self.request.query_params.get('bge')
         if bge_id:
             qs = qs.filter(bge_id=bge_id)
-        return qs
+        st = self.request.query_params.get('status')
+        if st:
+            qs = qs.filter(status=st)
+        date_from = self.request.query_params.get('date_from')
+        if date_from:
+            qs = qs.filter(session__date__gte=date_from)
+        date_to = self.request.query_params.get('date_to')
+        if date_to:
+            qs = qs.filter(session__date__lte=date_to)
+        search = (self.request.query_params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(
+                Q(session__title__icontains=search) |
+                Q(bge__name__icontains=search) |
+                Q(mentoring_activities__icontains=search)
+            )
+        return qs.order_by('-session__date', '-id')
 
     def perform_create(self, serializer):
         bge = None
@@ -274,7 +334,23 @@ class BGEParticipantTrainingReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerR
         bge_id = self.request.query_params.get('bge')
         if bge_id:
             qs = qs.filter(bge_id=bge_id)
-        return qs
+        st = self.request.query_params.get('status')
+        if st:
+            qs = qs.filter(status=st)
+        date_from = self.request.query_params.get('date_from')
+        if date_from:
+            qs = qs.filter(created_at__date__gte=date_from)
+        date_to = self.request.query_params.get('date_to')
+        if date_to:
+            qs = qs.filter(created_at__date__lte=date_to)
+        search = (self.request.query_params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(
+                Q(training_title__icontains=search) |
+                Q(bge__name__icontains=search) |
+                Q(venue__icontains=search)
+            )
+        return qs.order_by('-created_at', '-id')
 
     def perform_create(self, serializer):
         bge = None

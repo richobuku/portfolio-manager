@@ -85,6 +85,7 @@ urlpatterns = [
     path('api/msmes/smart-assign/export/', smart_assign_export, name='smart_assign_export'),
     path('api/msmes/smart-assign/',        smart_assign,        name='smart_assign'),
     path('api/', include(router.urls)),
+    path('health/', health_check_view, name='health_check'),
     path('api/health/', health_check_view, name='api_health_check'),
     path('healthz/', health_check_view, name='healthz'),
     path('api/auth/login/', login_view, name='api_login'),

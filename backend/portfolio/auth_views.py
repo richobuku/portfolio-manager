@@ -564,6 +564,7 @@ def google_login_view(request):
             'stephenmaxi.opwonya@gopa.eu',
             'stephen.opwonyamaxi@gopa.eu',
             'mathias@gopa.eu',
+            'stella.abote@gopa.eu',
         ) or domain in allowed_domains or domain in ('gopa.eu', 'giz.de')
 
         sec, _ = UserSecurityProfile.objects.get_or_create(user=user)

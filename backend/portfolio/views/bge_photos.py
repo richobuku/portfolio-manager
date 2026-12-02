@@ -139,7 +139,7 @@ def list_bge_photos_view(request):
     user = request.user
     bge = _get_bge_for_user(user)
 
-    qs = BGEFieldPhoto.objects.select_related('bge', 'msme', 'work_order')
+    qs = BGEFieldPhoto.objects.select_related('bge', 'msme', 'work_order').defer('photo_data')
     if not (user.is_staff or user.is_superuser):
         if not bge:
             return Response([])

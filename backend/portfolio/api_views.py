@@ -81,6 +81,8 @@ def _is_viewer(user):
     uemail = (user.email or '').lower()
     if uname in ('stephen', 'stephen.opwonya', 'mathias') or uemail in (
         'stephenmaxi.opwonya@gopa.eu', 'stephen.opwonyamaxi@gopa.eu', 'mathias@gopa.eu'
+    if uname in ('stephen', 'stephen.opwonya', 'mathias', 'stella', 'stella.abote') or uemail in (
+        'stephenmaxi.opwonya@gopa.eu', 'stephen.opwonyamaxi@gopa.eu', 'mathias@gopa.eu', 'stella.abote@gopa.eu'
     ):
         return True
     return False

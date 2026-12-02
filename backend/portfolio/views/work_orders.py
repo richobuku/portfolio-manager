@@ -18,12 +18,12 @@ _ADMIN_NOTIFY_EMAIL = os.environ.get('ADMIN_EMAIL', '').strip()
 
 from ..models import WorkOrder, WorkOrderSubmission, WorkOrderPayment, WorkOrderAttachment
 from ..serializers import (
-    WorkOrderSerializer, WorkOrderSubmissionSerializer, WorkOrderPaymentSerializer,
-    WorkOrderAttachmentSerializer,
+    WorkOrderSerializer, WorkOrderListSerializer, WorkOrderSubmissionSerializer,
+    WorkOrderPaymentSerializer, WorkOrderAttachmentSerializer,
 )
 from .mixins import (
     ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin,
-    _managed_groups, _is_viewer, _safe_filename,
+    _managed_groups, _is_viewer, _safe_filename, _streaming_file_response,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,6 +44,11 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
     serializer_class = WorkOrderSerializer
     permission_classes = [IsAuthenticated]
 
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return WorkOrderListSerializer
+        return WorkOrderSerializer
+
     def _is_admin(self):
         u = self.request.user
         return u.is_staff or u.is_superuser
@@ -58,21 +63,59 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
             raise PermissionDenied("Work order management requires administrator or Programme Manager access.")
 
     def get_queryset(self):
-        from django.db.models import Sum
+        from django.db.models import Sum, Q, Case, When, Value, BooleanField, DecimalField
+        from django.db.models.functions import Coalesce
         user = self.request.user
         qs = (
             WorkOrder.objects
             .select_related('bge', 'group', 'supported_bge', 'created_by', 'payment_submitted_by')
+            .prefetch_related('co_bges', 'participant_bges')
             .defer('signed_pdf_data')
-            .annotate(annotated_total_paid=Sum('payments__amount'))
+            .annotate(
+                annotated_total_paid=Coalesce(
+                    Sum('payments__amount'),
+                    Value(0, output_field=DecimalField(max_digits=14, decimal_places=2)),
+                ),
+                annotated_has_signed_pdf=Case(
+                    When(signed_pdf_data__isnull=False, then=Value(True)),
+                    When(~Q(signed_pdf='') & Q(signed_pdf__isnull=False), then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+            )
+            .order_by('-issue_date', '-created_at', '-id')
         )
         # Common filters regardless of role
         status_filter = self.request.query_params.get('status')
         type_filter   = self.request.query_params.get('work_order_type')
+        payment_status = self.request.query_params.get('payment_status')
+        date_from = self.request.query_params.get('date_from')
+        date_to = self.request.query_params.get('date_to')
+        search = (self.request.query_params.get('search') or '').strip()
+
         if status_filter and status_filter != 'undefined':
             qs = qs.filter(status=status_filter)
         if type_filter and type_filter != 'undefined':
             qs = qs.filter(work_order_type=type_filter)
+        if payment_status and payment_status != 'undefined':
+            if payment_status == 'payment_confirmed':
+                qs = qs.filter(Q(payment_status='payment_confirmed') | Q(payment_confirmed_by_bge=True))
+            else:
+                qs = qs.filter(payment_status=payment_status)
+        if date_from:
+            qs = qs.filter(Q(start_date__gte=date_from) | Q(start_date__isnull=True, created_at__date__gte=date_from))
+        if date_to:
+            qs = qs.filter(Q(end_date__lte=date_to) | Q(end_date__isnull=True, created_at__date__lte=date_to))
+        if search:
+            qs = qs.filter(
+                Q(work_order_number__icontains=search) |
+                Q(bge__name__icontains=search) |
+                Q(bge__bge_code__icontains=search) |
+                Q(group__name__icontains=search) |
+                Q(objective__icontains=search) |
+                Q(payment_reference__icontains=search)
+            )
+
         if user.is_staff or user.is_superuser:
             bge_id = self.request.query_params.get('bge')
             if bge_id and str(bge_id).isdigit():
@@ -80,6 +123,9 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
             return qs
         # Programme managers and viewers see all work orders
         if _managed_groups(user) is not None or _is_viewer(user):
+            bge_id = self.request.query_params.get('bge')
+            if bge_id and str(bge_id).isdigit():
+                qs = qs.filter(bge_id=int(bge_id))
             return qs
         # BGE users: their own issued/signed orders only
         try:
@@ -87,6 +133,51 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         except Exception:
             return qs.none()
         return qs.filter(bge=bge, status__in=['issued', 'signed'])
+
+    def _build_msme_lookup(self, work_orders):
+        """Batch-fetch MSME metadata for all msme_ids_snapshot values on the current page (1 query)."""
+        import json
+        from ..models import MSME
+        all_ids = set()
+        for wo in work_orders:
+            snap = getattr(wo, 'msme_ids_snapshot', None)
+            if not snap:
+                continue
+            if isinstance(snap, str):
+                try:
+                    snap = json.loads(snap)
+                except Exception:
+                    snap = [s.strip() for s in snap.split(',') if s.strip()]
+            if isinstance(snap, (list, tuple, set)):
+                for x in snap:
+                    if str(x).isdigit():
+                        all_ids.add(int(x))
+        if not all_ids:
+            return {}
+        return {
+            m['id']: {
+                'id': m['id'],
+                'name': m['business_name'],
+                'business_name': m['business_name'],
+                'msme_code': m['msme_code'],
+                'district': m['district'],
+                'city': m['city'],
+                'owner_name': m['owner_name'],
+            }
+            for m in MSME.objects.filter(id__in=all_ids)
+            .values('id', 'business_name', 'msme_code', 'district', 'city', 'owner_name')
+        }
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = page if page is not None else list(queryset)
+        ctx = self.get_serializer_context()
+        ctx['msme_lookup'] = self._build_msme_lookup(items)
+        serializer = self.get_serializer(items, many=True, context=ctx)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
 
     def _require_admin(self):
         if not self._is_admin():
@@ -317,23 +408,18 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         dl = request.query_params.get('dl', '0')
         disp = 'attachment' if dl == '1' else 'inline'
         # Prefer DB-stored signed bytes (survives Render filesystem wipes).
-        # Fall back to filesystem copy, then regenerate live for unsigned orders.
-        if work_order.signed_pdf_data:
-            resp = HttpResponse(bytes(work_order.signed_pdf_data), content_type='application/pdf')
-            resp['Content-Disposition'] = f'{disp}; filename="{fname}"'
-            return resp
+        # Fetch only the single row's bytea column so list/detail never touch it.
+        signed_bytes = WorkOrder.objects.filter(pk=work_order.pk).values_list('signed_pdf_data', flat=True).first()
+        if signed_bytes:
+            return _streaming_file_response(bytes(signed_bytes), 'application/pdf', fname, disposition=disp)
         if work_order.signed_pdf:
             try:
-                resp = HttpResponse(work_order.signed_pdf.read(), content_type='application/pdf')
-                resp['Content-Disposition'] = f'{disp}; filename="{fname}"'
-                return resp
+                return _streaming_file_response(work_order.signed_pdf.read(), 'application/pdf', fname, disposition=disp)
             except Exception:
                 pass
         from ..pdf_reports import render_work_order
         buf = render_work_order(work_order)
-        resp = HttpResponse(buf.read(), content_type='application/pdf')
-        resp['Content-Disposition'] = f'{disp}; filename="{fname}"'
-        return resp
+        return _streaming_file_response(buf.read(), 'application/pdf', fname, disposition=disp)
 
     @action(detail=True, methods=['post'], url_path='issue')
     def issue(self, request, pk=None):
@@ -1043,16 +1129,51 @@ class WorkOrderSubmissionViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         return u.is_staff or u.is_superuser or _managed_groups(u) is not None
 
     def get_queryset(self):
+        from django.db.models import Q, Case, When, Value, BooleanField
         user = self.request.user
-        qs = WorkOrderSubmission.objects.select_related('work_order', 'bge', 'uploaded_by')
+        qs = (
+            WorkOrderSubmission.objects
+            .select_related('work_order', 'bge', 'uploaded_by')
+            .defer('timesheet_data', 'invoice_data')
+            .annotate(
+                annotated_has_timesheet=Case(
+                    When(timesheet_data__isnull=False, then=Value(True)),
+                    When(~Q(timesheet_filename='') & Q(timesheet_filename__isnull=False), then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+                annotated_has_invoice=Case(
+                    When(invoice_data__isnull=False, then=Value(True)),
+                    When(~Q(invoice_filename='') & Q(invoice_filename__isnull=False), then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+            )
+        )
         bge_id = self.request.query_params.get('bge')
         wo_id = self.request.query_params.get('work_order')
+        date_from = self.request.query_params.get('date_from')
+        date_to = self.request.query_params.get('date_to')
+        search = (self.request.query_params.get('search') or '').strip()
+
+        if date_from:
+            qs = qs.filter(created_at__date__gte=date_from)
+        if date_to:
+            qs = qs.filter(created_at__date__lte=date_to)
+        if search:
+            qs = qs.filter(
+                Q(work_order__work_order_number__icontains=search) |
+                Q(bge__name__icontains=search) |
+                Q(timesheet_filename__icontains=search) |
+                Q(invoice_filename__icontains=search)
+            )
+
         if self._is_admin() or _is_viewer(user):
             if bge_id:
                 qs = qs.filter(bge_id=bge_id)
             if wo_id:
                 qs = qs.filter(work_order_id=wo_id)
-            return qs
+            return qs.order_by('-created_at', '-id')
         try:
             bge = user.bge_profile
         except Exception:
@@ -1060,7 +1181,7 @@ class WorkOrderSubmissionViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         qs = qs.filter(bge=bge)
         if wo_id:
             qs = qs.filter(work_order_id=wo_id)
-        return qs
+        return qs.order_by('-created_at', '-id')
 
     # XLSX files are ZIP archives (PK\x03\x04); legacy XLS files are OLE2
     # compound documents (D0 CF 11 E0 A1 B1 1A E1).
@@ -1142,7 +1263,7 @@ class WorkOrderSubmissionViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         return super().destroy(request, *args, **kwargs)
 
     def _serve_file(self, instance, kind):
-        data = getattr(instance, f'{kind}_data')
+        data = WorkOrderSubmission.objects.filter(pk=instance.pk).values_list(f'{kind}_data', flat=True).first()
         fname = _safe_filename(getattr(instance, f'{kind}_filename') or f'{kind}.xlsx')
         if not data:
             return Response({'error': f'No {kind} uploaded for this submission.'}, status=status.HTTP_404_NOT_FOUND)
@@ -1150,9 +1271,7 @@ class WorkOrderSubmissionViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             if fname.lower().endswith('.xlsx') else 'application/vnd.ms-excel'
         )
-        resp = HttpResponse(bytes(data), content_type=content_type)
-        resp['Content-Disposition'] = f'attachment; filename="{fname}"'
-        return resp
+        return _streaming_file_response(bytes(data), content_type, fname, disposition='attachment')
 
     @action(detail=True, methods=['get'], url_path='download-timesheet')
     def download_timesheet(self, request, pk=None):
@@ -1177,18 +1296,42 @@ class WorkOrderPaymentViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         return u.is_staff or u.is_superuser or _managed_groups(u) is not None
 
     def get_queryset(self):
+        from django.db.models import Q
         user = self.request.user
         qs = WorkOrderPayment.objects.select_related('work_order', 'work_order__bge', 'recorded_by')
         wo_id = self.request.query_params.get('work_order')
+        bge_id = self.request.query_params.get('bge')
+        confirmed = self.request.query_params.get('confirmed_by_bge')
+        date_from = self.request.query_params.get('date_from')
+        date_to = self.request.query_params.get('date_to')
+        search = (self.request.query_params.get('search') or '').strip()
+
         if wo_id:
             qs = qs.filter(work_order_id=wo_id)
+        if bge_id and str(bge_id).isdigit():
+            qs = qs.filter(work_order__bge_id=int(bge_id))
+        if confirmed in ('true', '1', 'yes'):
+            qs = qs.filter(confirmed_by_bge=True)
+        elif confirmed in ('false', '0', 'no'):
+            qs = qs.filter(confirmed_by_bge=False)
+        if date_from:
+            qs = qs.filter(payment_date__gte=date_from)
+        if date_to:
+            qs = qs.filter(payment_date__lte=date_to)
+        if search:
+            qs = qs.filter(
+                Q(work_order__work_order_number__icontains=search) |
+                Q(work_order__bge__name__icontains=search) |
+                Q(reference__icontains=search) |
+                Q(notes__icontains=search)
+            )
         if self._is_admin() or _is_viewer(user):
-            return qs
+            return qs.order_by('-payment_date', '-id')
         try:
             bge = user.bge_profile
         except Exception:
             return qs.none()
-        return qs.filter(work_order__bge=bge)
+        return qs.filter(work_order__bge=bge).order_by('-payment_date', '-id')
 
     def perform_create(self, serializer):
         user = self.request.user
@@ -1404,8 +1547,9 @@ class WorkOrderAttachmentViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
     def download(self, request, pk=None):
         instance = self.get_object()
         file_bytes = None
-        if instance.file_data:
-            file_bytes = bytes(instance.file_data)
+        raw_blob = WorkOrderAttachment.objects.filter(pk=instance.pk).values_list('file_data', flat=True).first()
+        if raw_blob:
+            file_bytes = bytes(raw_blob)
         elif instance.file:
             try:
                 instance.file.open('rb')
@@ -1428,7 +1572,5 @@ class WorkOrderAttachmentViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         else:
             ct = 'application/octet-stream'
         fname = _safe_filename(instance.filename or 'attachment')
-        resp = HttpResponse(file_bytes, content_type=ct)
         disp = 'attachment' if request.query_params.get('dl') else 'inline'
-        resp['Content-Disposition'] = f'{disp}; filename="{fname}"'
-        return resp
+        return _streaming_file_response(file_bytes, ct, fname, disposition=disp)

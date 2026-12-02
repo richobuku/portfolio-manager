@@ -33,8 +33,8 @@ def _is_viewer(user):
         pass
     uname = (user.username or '').lower()
     uemail = (user.email or '').lower()
-    if uname in ('stephen', 'stephen.opwonya', 'mathias') or uemail in (
-        'stephenmaxi.opwonya@gopa.eu', 'stephen.opwonyamaxi@gopa.eu', 'mathias@gopa.eu'
+    if uname in ('stephen', 'stephen.opwonya', 'mathias', 'stella', 'stella.abote') or uemail in (
+        'stephenmaxi.opwonya@gopa.eu', 'stephen.opwonyamaxi@gopa.eu', 'mathias@gopa.eu', 'stella.abote@gopa.eu'
     ):
         return True
     return False
@@ -97,3 +97,20 @@ def _safe_filename(name):
     """Strip characters that could break or inject into a Content-Disposition header."""
     name = re.sub(r'[\r\n"]', '', str(name))
     return name.strip() or 'download'
+
+
+def _streaming_file_response(data_bytes, content_type, filename, disposition='attachment', chunk_size=65536):
+    """Return a StreamingHttpResponse that yields bytes in fixed-size chunks."""
+    from django.http import StreamingHttpResponse
+
+    buf = memoryview(data_bytes)
+    total_len = len(buf)
+
+    def _chunk_iter():
+        for offset in range(0, total_len, chunk_size):
+            yield bytes(buf[offset:offset + chunk_size])
+
+    resp = StreamingHttpResponse(_chunk_iter(), content_type=content_type)
+    resp['Content-Disposition'] = f'{disposition}; filename="{_safe_filename(filename)}"'
+    resp['Content-Length'] = str(total_len)
+    return resp

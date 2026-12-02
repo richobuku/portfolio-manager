@@ -123,6 +123,34 @@ class Command(BaseCommand):
             sec_s.save(update_fields=['viewer_approved', 'must_change_password', 'password_last_changed'])
 
         self.stdout.write(self.style.SUCCESS('Ensured Stephen and Mathias reviewer accounts are in Viewer group with full view access.'))
+        # Stella Abote (Admin / Reviewer)
+        stella_user = (
+            User.objects.filter(username__in=['stella.abote', 'stella']).first()
+            or User.objects.filter(email__iexact='stella.abote@gopa.eu').first()
+        )
+        if not stella_user:
+            stella_user = User.objects.create(
+                username='stella.abote',
+                email='stella.abote@gopa.eu',
+                first_name='Stella',
+                last_name='Abote',
+                is_active=True,
+            )
+            stella_user.set_unusable_password()
+            stella_user.save()
+        stella_user.is_active = True
+        stella_user.first_name = stella_user.first_name or 'Stella'
+        stella_user.last_name = stella_user.last_name or 'Abote'
+        stella_user.email = 'stella.abote@gopa.eu'
+        stella_user.save(update_fields=['is_active', 'first_name', 'last_name', 'email'])
+        stella_user.groups.add(viewer_group)
+        sec_stella, _ = UserSecurityProfile.objects.get_or_create(user=stella_user)
+        sec_stella.viewer_approved = True
+        sec_stella.must_change_password = False
+        sec_stella.password_last_changed = timezone.now()
+        sec_stella.save(update_fields=['viewer_approved', 'must_change_password', 'password_last_changed'])
+
+        self.stdout.write(self.style.SUCCESS('Ensured Stephen, Mathias, and Stella reviewer accounts are in Viewer group with full view access.'))
 
         if User.objects.filter(is_superuser=True).exists():
             self.stdout.write('Superuser already exists — skipping.')
