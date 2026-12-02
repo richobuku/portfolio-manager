@@ -33,16 +33,9 @@ logger = logging.getLogger(__name__)
 
 
 def _bge_signature_bytes(bge):
-    """Return raw PNG bytes of the BGE's stored signature, or None."""
-    if bge.signature_data:
-        return bytes(bge.signature_data)
-    if bge.signature:
-        try:
-            with open(bge.signature.path, 'rb') as f:
-                return f.read()
-        except Exception:
-            pass
-    return None
+    """Return raw PNG bytes of the BGE's stored signature (storage first, bytea fallback)."""
+    from ..storage_utils import read_bytes_from_field_or_blob
+    return read_bytes_from_field_or_blob(bge.signature, bge.signature_data)
 
 
 def _clean_sig_for_pdf(raw_bytes):

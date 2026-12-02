@@ -1507,9 +1507,32 @@ export default function Dashboard({ token, currentUser, onLogout }) {
   // ── PDF helpers (MSME + Group reports) ─────────────────────────────────────
   const openReportPdf = async (kind, reportId, mode = 'view') => {
     const base = kind === 'group' ? API_ENDPOINTS.GROUP_REPORTS : API_ENDPOINTS.REPORTS;
+    const dlParam = mode === 'download' ? 'dl=1' : '';
     try {
+      // Try short-lived signed object-storage URL first (S3/R2) to avoid worker bandwidth
+      if (kind !== 'group') {
+        try {
+          const signRes = await axios.get(
+            `${base}${reportId}/pdf/?signed_url=1${dlParam ? `&${dlParam}` : ''}`,
+            { headers }
+          );
+          if (signRes.data?.url) {
+            if (mode === 'download') {
+              const a = document.createElement('a');
+              a.href = signRes.data.url;
+              a.download = signRes.data.filename || `MSMEReport_${reportId}.pdf`;
+              document.body.appendChild(a); a.click(); a.remove();
+            } else {
+              window.open(signRes.data.url, '_blank', 'noopener,noreferrer');
+            }
+            return;
+          }
+        } catch {
+          // Fall through to blob streaming
+        }
+      }
       const res = await axios.get(
-        `${base}${reportId}/pdf/${mode === 'download' ? '?dl=1' : ''}`,
+        `${base}${reportId}/pdf/${dlParam ? `?${dlParam}` : ''}`,
         { headers, responseType: 'blob' }
       );
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
@@ -8820,6 +8843,18 @@ export default function Dashboard({ token, currentUser, onLogout }) {
     const url = kind === 'timesheet' ? WORK_ORDER_SUBMISSION_TIMESHEET_URL(sub.id) : WORK_ORDER_SUBMISSION_INVOICE_URL(sub.id);
     const filename = kind === 'timesheet' ? sub.timesheet_filename : sub.invoice_filename;
     try {
+      try {
+        const signRes = await axios.get(`${url}?signed_url=1`, { headers });
+        if (signRes.data?.url) {
+          const a = document.createElement('a');
+          a.href = signRes.data.url;
+          a.download = signRes.data.filename || filename || `${kind}.xlsx`;
+          document.body.appendChild(a); a.click(); a.remove();
+          return;
+        }
+      } catch {
+        // Fall through to blob streaming
+      }
       const res = await axios.get(url, { headers, responseType: 'blob' });
       const blobUrl = URL.createObjectURL(res.data);
       const a = document.createElement('a');
@@ -8834,7 +8869,20 @@ export default function Dashboard({ token, currentUser, onLogout }) {
 
   const downloadAttachment = async (att) => {
     try {
-      const res = await axios.get(WORK_ORDER_ATTACHMENT_DOWNLOAD_URL(att.id), { headers, responseType: 'blob' });
+      const url = WORK_ORDER_ATTACHMENT_DOWNLOAD_URL(att.id);
+      try {
+        const signRes = await axios.get(`${url}?signed_url=1`, { headers });
+        if (signRes.data?.url) {
+          const a = document.createElement('a');
+          a.href = signRes.data.url;
+          a.download = signRes.data.filename || att.filename || 'attachment';
+          document.body.appendChild(a); a.click(); a.remove();
+          return;
+        }
+      } catch {
+        // Fall through to blob streaming
+      }
+      const res = await axios.get(url, { headers, responseType: 'blob' });
       const blobUrl = URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = blobUrl;

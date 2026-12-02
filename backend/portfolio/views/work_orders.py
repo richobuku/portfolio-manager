@@ -376,18 +376,14 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         work_order.bge_signed_date = timezone.now().date()
         work_order.save(update_fields=['status', 'bge_signed_date'])
 
-        # Generate the signed PDF immediately and persist it so the BGE's
-        # signature is captured at this exact moment.  All future downloads
-        # serve this frozen copy rather than regenerating.
+        # Generate the signed PDF immediately and persist it to object/local storage
+        # (with SHA-256 checksum; no longer written to Postgres bytea).
         try:
             from ..pdf_reports import render_work_order
-            from django.core.files.base import ContentFile
+            from ..storage_utils import save_bytes_to_field
             pdf_bytes = render_work_order(work_order).read()
             fname = f'WO_{(work_order.work_order_number or str(work_order.id)).replace(" ", "_")}_signed.pdf'
-            work_order.signed_pdf.save(fname, ContentFile(pdf_bytes), save=False)
-            # Store bytes in DB so the signed copy survives Render filesystem wipes
-            work_order.signed_pdf_data = pdf_bytes
-            work_order.save(update_fields=['signed_pdf', 'signed_pdf_data'])
+            save_bytes_to_field(work_order, 'signed_pdf', 'signed_pdf_sha256', fname, pdf_bytes, save=True)
         except Exception as e:
             logger.error('Failed to store signed work order PDF (wo id=%s): %s', work_order.id, e)
             # Signing is complete; PDF storage failure is non-fatal
@@ -397,7 +393,9 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=['get'], url_path='pdf')
     def pdf(self, request, pk=None):
         """Render the work order as a PDF. Admin can access any; BGE can access their own.
-        Signed work orders return the stored signed copy; others are rendered on demand."""
+        Signed work orders return the stored signed copy (storage first, legacy bytea fallback);
+        others are rendered on demand."""
+        from ..storage_utils import build_download_response
         work_order = self.get_object()
         user = request.user
         is_admin = user.is_staff or user.is_superuser or _managed_groups(user) is not None or _is_viewer(user)
@@ -407,16 +405,21 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         fname = _safe_filename(f'WorkOrder_{(work_order.work_order_number or str(work_order.id)).replace(" ", "_")}.pdf')
         dl = request.query_params.get('dl', '0')
         disp = 'attachment' if dl == '1' else 'inline'
-        # Prefer DB-stored signed bytes (survives Render filesystem wipes).
-        # Fetch only the single row's bytea column so list/detail never touch it.
         signed_bytes = WorkOrder.objects.filter(pk=work_order.pk).values_list('signed_pdf_data', flat=True).first()
-        if signed_bytes:
-            return _streaming_file_response(bytes(signed_bytes), 'application/pdf', fname, disposition=disp)
-        if work_order.signed_pdf:
-            try:
-                return _streaming_file_response(work_order.signed_pdf.read(), 'application/pdf', fname, disposition=disp)
-            except Exception:
-                pass
+        has_stored = bool(work_order.signed_pdf and work_order.signed_pdf.name)
+        if has_stored or signed_bytes:
+            resp = build_download_response(
+                request,
+                work_order.signed_pdf,
+                signed_bytes,
+                fname,
+                'application/pdf',
+                disposition=disp,
+            )
+            if getattr(resp, 'status_code', 200) != 404:
+                return resp
+        if request.query_params.get('signed_url') in ('1', 'true', 'yes'):
+            return Response({'url': None, 'expires_in': 0, 'filename': fname, 'storage': 'generated'})
         from ..pdf_reports import render_work_order
         buf = render_work_order(work_order)
         return _streaming_file_response(buf.read(), 'application/pdf', fname, disposition=disp)
@@ -1214,20 +1217,24 @@ class WorkOrderSubmissionViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         return bge
 
     def _apply_files(self, instance, timesheet, invoice):
-        from django.core.files.base import ContentFile
+        from ..storage_utils import save_bytes_to_field
         update_fields = []
         if timesheet:
             data = timesheet.read()
-            instance.timesheet_data = data
             instance.timesheet_filename = timesheet.name
-            instance.timesheet_file.save(timesheet.name, ContentFile(data), save=False)
-            update_fields += ['timesheet_data', 'timesheet_filename', 'timesheet_file']
+            instance.timesheet_data = None
+            update_fields += ['timesheet_filename', 'timesheet_data']
+            update_fields += save_bytes_to_field(
+                instance, 'timesheet_file', 'timesheet_sha256', timesheet.name, data, save=False
+            )
         if invoice:
             data = invoice.read()
-            instance.invoice_data = data
             instance.invoice_filename = invoice.name
-            instance.invoice_file.save(invoice.name, ContentFile(data), save=False)
-            update_fields += ['invoice_data', 'invoice_filename', 'invoice_file']
+            instance.invoice_data = None
+            update_fields += ['invoice_filename', 'invoice_data']
+            update_fields += save_bytes_to_field(
+                instance, 'invoice_file', 'invoice_sha256', invoice.name, data, save=False
+            )
         if update_fields:
             instance.save(update_fields=update_fields)
 
@@ -1263,15 +1270,23 @@ class WorkOrderSubmissionViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         return super().destroy(request, *args, **kwargs)
 
     def _serve_file(self, instance, kind):
-        data = WorkOrderSubmission.objects.filter(pk=instance.pk).values_list(f'{kind}_data', flat=True).first()
+        from ..storage_utils import build_download_response
+        file_field = getattr(instance, f'{kind}_file')
+        blob = WorkOrderSubmission.objects.filter(pk=instance.pk).values_list(f'{kind}_data', flat=True).first()
         fname = _safe_filename(getattr(instance, f'{kind}_filename') or f'{kind}.xlsx')
-        if not data:
-            return Response({'error': f'No {kind} uploaded for this submission.'}, status=status.HTTP_404_NOT_FOUND)
         content_type = (
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             if fname.lower().endswith('.xlsx') else 'application/vnd.ms-excel'
         )
-        return _streaming_file_response(bytes(data), content_type, fname, disposition='attachment')
+        return build_download_response(
+            self.request,
+            file_field,
+            blob,
+            fname,
+            content_type,
+            disposition='attachment',
+            not_found_message=f'No {kind} uploaded for this submission.',
+        )
 
     @action(detail=True, methods=['get'], url_path='download-timesheet')
     def download_timesheet(self, request, pk=None):
@@ -1508,7 +1523,7 @@ class WorkOrderAttachmentViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
             raise PermissionDenied("You can only upload attachments for your own work orders.")
 
     def perform_create(self, serializer):
-        from django.core.files.base import ContentFile
+        from ..storage_utils import save_bytes_to_field
         work_order = serializer.validated_data.get('work_order')
         self._check_access(work_order)
         f = serializer.validated_data.pop('file_upload')
@@ -1517,9 +1532,9 @@ class WorkOrderAttachmentViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         instance = serializer.save(
             uploaded_by=self.request.user,
             filename=f.name,
-            file_data=data,
+            file_data=None,
         )
-        instance.file.save(f.name, ContentFile(data), save=True)
+        save_bytes_to_field(instance, 'file', 'file_sha256', f.name, data, save=True)
 
         # Real-time background upload to Google Drive ('PRUDEV II - BGE Photos/{BGE}/')
         fname_lower = (f.name or '').lower()
@@ -1545,19 +1560,9 @@ class WorkOrderAttachmentViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'], url_path='download')
     def download(self, request, pk=None):
+        from ..storage_utils import build_download_response
         instance = self.get_object()
-        file_bytes = None
         raw_blob = WorkOrderAttachment.objects.filter(pk=instance.pk).values_list('file_data', flat=True).first()
-        if raw_blob:
-            file_bytes = bytes(raw_blob)
-        elif instance.file:
-            try:
-                instance.file.open('rb')
-                file_bytes = instance.file.read()
-            except Exception:
-                pass
-        if not file_bytes:
-            return Response({'error': 'File not found.'}, status=status.HTTP_404_NOT_FOUND)
         name = (instance.filename or '').lower()
         if name.endswith(('.jpg', '.jpeg')):
             ct = 'image/jpeg'
@@ -1573,4 +1578,11 @@ class WorkOrderAttachmentViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
             ct = 'application/octet-stream'
         fname = _safe_filename(instance.filename or 'attachment')
         disp = 'attachment' if request.query_params.get('dl') else 'inline'
-        return _streaming_file_response(file_bytes, ct, fname, disposition=disp)
+        return build_download_response(
+            request,
+            instance.file,
+            raw_blob,
+            fname,
+            ct,
+            disposition=disp,
+        )

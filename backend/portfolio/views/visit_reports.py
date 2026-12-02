@@ -209,17 +209,15 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
 
     def _handle_submission(self, report):
         """Freeze a PDF copy, generate growth snapshot, and send action SMS on submission."""
-        # 1. Freeze a PDF copy if not already frozen
-        if not report.submitted_pdf or not report.submitted_pdf_data:
+        # 1. Freeze a PDF copy in object/local storage (with SHA-256; no longer written to Postgres bytea)
+        if not report.submitted_pdf:
             try:
                 from ..pdf_reports import render_msme_report
-                from django.core.files.base import ContentFile
+                from ..storage_utils import save_bytes_to_field
                 pdf_bytes = render_msme_report(report).read()
                 safe_name = report.msme.business_name[:30].replace(' ', '_')
                 fname = f"MSMEReport_{safe_name}_{report.visit_date}.pdf"
-                report.submitted_pdf.save(fname, ContentFile(pdf_bytes), save=False)
-                report.submitted_pdf_data = pdf_bytes
-                report.save(update_fields=['submitted_pdf', 'submitted_pdf_data'])
+                save_bytes_to_field(report, 'submitted_pdf', 'submitted_pdf_sha256', fname, pdf_bytes, save=True)
             except Exception as e:
                 logger.error('Failed to snapshot MSME report PDF (report id=%s): %s', report.id, e)
 
@@ -629,20 +627,28 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
     @action(detail=True, methods=['get'], url_path='pdf')
     def pdf(self, request, pk=None):
         """Render this MSME visit report as a styled PDF.
-        Submitted reports return the stored snapshot; drafts are rendered on demand."""
+        Submitted reports return the stored snapshot (storage first, legacy bytea fallback);
+        drafts are rendered on demand."""
         from ..pdf_reports import render_msme_report
+        from ..storage_utils import build_download_response
         report = self.get_object()
         fname = _safe_filename(f"MSMEReport_{report.msme.business_name[:30].replace(' ', '_')}_{report.visit_date}.pdf")
         disposition = 'attachment' if request.query_params.get('dl') else 'inline'
-        # Fetch only the single row's stored PDF bytes if present
         pdf_bytes = MSMEReport.objects.filter(pk=report.pk).values_list('submitted_pdf_data', flat=True).first()
-        if pdf_bytes:
-            return _streaming_file_response(bytes(pdf_bytes), 'application/pdf', fname, disposition=disposition)
-        if report.submitted_pdf:
-            try:
-                return _streaming_file_response(report.submitted_pdf.read(), 'application/pdf', fname, disposition=disposition)
-            except Exception as e:
-                logger.warning('Stored MSME report PDF unreadable (report id=%s), regenerating: %s', report.id, e)
+        has_stored = bool(report.submitted_pdf and report.submitted_pdf.name)
+        if has_stored or pdf_bytes:
+            resp = build_download_response(
+                request,
+                report.submitted_pdf,
+                pdf_bytes,
+                fname,
+                'application/pdf',
+                disposition=disposition,
+            )
+            if getattr(resp, 'status_code', 200) != 404:
+                return resp
+        if request.query_params.get('signed_url') in ('1', 'true', 'yes'):
+            return Response({'url': None, 'expires_in': 0, 'filename': fname, 'storage': 'generated'})
         buf = render_msme_report(report)
         return _streaming_file_response(buf.read(), 'application/pdf', fname, disposition=disposition)
 
