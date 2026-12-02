@@ -535,8 +535,9 @@ class BusinessGrowthExpert(models.Model):
         upload_to='signatures/', null=True, blank=True,
         help_text='JPEG/PNG signature image; background will be normalised on upload'
     )
-    # Signature bytes stored in DB — survives filesystem wipes on Render deploys.
+    # Signature bytes stored in DB — legacy fallback until migrated to object storage.
     signature_data = models.BinaryField(null=True, blank=True)
+    signature_sha256 = models.CharField(max_length=64, blank=True, default='')
     is_senior = models.BooleanField(default=False, help_text='Designate as Senior BGE (can be assigned training facilitation)')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1047,6 +1048,7 @@ class MSMEReport(models.Model):
     # Frozen PDF snapshot generated when the report is submitted.
     submitted_pdf = models.FileField(upload_to='reports/submitted/', null=True, blank=True)
     submitted_pdf_data = models.BinaryField(null=True, blank=True)
+    submitted_pdf_sha256 = models.CharField(max_length=64, blank=True, default='')
 
     # ── Payment tracking ──────────────────────────────────────────────────────
     PAYMENT_STATUS_CHOICES = [
@@ -1352,8 +1354,9 @@ class WorkOrder(models.Model):
     signed_pdf = models.FileField(
         upload_to='work_orders/signed/', null=True, blank=True,
     )
-    # PDF bytes stored in DB — survives filesystem wipes on Render deploys.
+    # PDF bytes stored in DB — legacy fallback until migrated to object storage.
     signed_pdf_data = models.BinaryField(null=True, blank=True)
+    signed_pdf_sha256 = models.CharField(max_length=64, blank=True, default='')
 
     # ── Payment tracking ──────────────────────────────────────────────────────
     PAYMENT_STATUS_CHOICES = [
@@ -1504,7 +1507,9 @@ class AnnualReviewReport(models.Model):
         help_text='Agreed follow-up actions.')
     additional_notes      = models.TextField(blank=True)
 
+    submitted_pdf = models.FileField(upload_to='reports/annual/', null=True, blank=True)
     submitted_pdf_data = models.BinaryField(null=True, blank=True)
+    submitted_pdf_sha256 = models.CharField(max_length=64, blank=True, default='')
 
     created_at   = models.DateTimeField(auto_now_add=True)
     updated_at   = models.DateTimeField(auto_now=True)
@@ -1688,10 +1693,12 @@ class WorkOrderSubmission(models.Model):
     timesheet_file     = models.FileField(upload_to='work_orders/timesheets/', null=True, blank=True)
     timesheet_data     = models.BinaryField(null=True, blank=True)
     timesheet_filename = models.CharField(max_length=255, blank=True)
+    timesheet_sha256   = models.CharField(max_length=64, blank=True, default='')
 
     invoice_file     = models.FileField(upload_to='work_orders/invoices/', null=True, blank=True)
     invoice_data     = models.BinaryField(null=True, blank=True)
     invoice_filename = models.CharField(max_length=255, blank=True)
+    invoice_sha256   = models.CharField(max_length=64, blank=True, default='')
 
     uploaded_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True,
@@ -1720,6 +1727,7 @@ class WorkOrderAttachment(models.Model):
     )
     file      = models.FileField(upload_to='work_orders/attachments/', null=True, blank=True)
     file_data = models.BinaryField(null=True, blank=True)
+    file_sha256 = models.CharField(max_length=64, blank=True, default='')
     filename  = models.CharField(max_length=255, blank=True)
     caption   = models.CharField(max_length=255, blank=True)
     uploaded_by = models.ForeignKey(
@@ -1949,6 +1957,7 @@ class BGEFieldPhoto(models.Model):
     )
     photo = models.FileField(upload_to='bge_photos/', null=True, blank=True)
     photo_data = models.BinaryField(null=True, blank=True)
+    photo_sha256 = models.CharField(max_length=64, blank=True, default='')
     filename = models.CharField(max_length=255, blank=True)
     caption = models.CharField(max_length=255, blank=True)
     category = models.CharField(max_length=30, choices=CATEGORY_CHOICES, default='general')

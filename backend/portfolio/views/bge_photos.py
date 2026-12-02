@@ -69,7 +69,8 @@ def upload_bge_photo_view(request):
     msme = MSME.objects.filter(id=msme_id).first() if msme_id else None
     work_order = WorkOrder.objects.filter(id=work_order_id).first() if work_order_id else None
 
-    # Read binary bytes
+    # Read binary bytes and store in object/local storage (no longer written to Postgres bytea)
+    from ..storage_utils import save_bytes_to_field
     data_bytes = photo_file.read()
 
     field_photo = BGEFieldPhoto.objects.create(
@@ -80,9 +81,9 @@ def upload_bge_photo_view(request):
         caption=caption,
         category=category,
         uploaded_by=request.user,
-        photo_data=data_bytes,
+        photo_data=None,
     )
-    field_photo.photo.save(fname, ContentFile(data_bytes), save=True)
+    save_bytes_to_field(field_photo, 'photo', 'photo_sha256', fname, data_bytes, save=True)
 
     # Callback to update Drive file ID when sync finishes
     def _on_drive_complete(upload_status, file_id, web_link):
@@ -180,8 +181,9 @@ def list_bge_photos_view(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def download_bge_photo_view(request, photo_id):
-    """Download or view stored photo binary."""
-    photo = BGEFieldPhoto.objects.filter(id=photo_id).first()
+    """Download or view stored photo (object storage first, legacy bytea fallback)."""
+    from ..storage_utils import build_download_response
+    photo = BGEFieldPhoto.objects.defer('photo_data').filter(id=photo_id).first()
     if not photo:
         raise Http404("Photo not found.")
 
@@ -191,18 +193,7 @@ def download_bge_photo_view(request, photo_id):
         if not bge or photo.bge_id != bge.id:
             return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
-    if not photo.photo_data:
-        if photo.photo:
-            try:
-                with open(photo.photo.path, 'rb') as f:
-                    data = f.read()
-            except Exception:
-                raise Http404("Photo file not found on server.")
-        else:
-            raise Http404("No photo data available.")
-    else:
-        data = bytes(photo.photo_data)
-
+    blob = BGEFieldPhoto.objects.filter(pk=photo.pk).values_list('photo_data', flat=True).first()
     ext = os.path.splitext(photo.filename or '')[1].lower()
     ct = {
         '.jpg': 'image/jpeg',
@@ -212,6 +203,12 @@ def download_bge_photo_view(request, photo_id):
         '.webp': 'image/webp',
     }.get(ext, 'image/jpeg')
 
-    response = HttpResponse(data, content_type=ct)
-    response['Content-Disposition'] = f'inline; filename="{photo.filename or "photo.jpg"}"'
-    return response
+    return build_download_response(
+        request,
+        photo.photo,
+        blob,
+        photo.filename or 'photo.jpg',
+        ct,
+        disposition='inline',
+        not_found_message='No photo data available.',
+    )
