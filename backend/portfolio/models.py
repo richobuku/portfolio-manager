@@ -1080,6 +1080,7 @@ class MSMEReport(models.Model):
             models.Index(fields=['status', 'created_at'], name='idx_msmerep_status_created'),
             models.Index(fields=['payment_status'], name='idx_msmerep_payment_status'),
             models.Index(fields=['visit_date'], name='idx_msmerep_visit_date'),
+            models.Index(fields=['-visit_date', '-id'], name='idx_msmerep_visit_id_desc'),
         ]
 
     def __str__(self):

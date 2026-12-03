@@ -15,7 +15,6 @@ from .mixins import (
     ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin,
     _managed_groups, _is_viewer, _is_programme_manager, _safe_filename,
 )
-from ..pdf_reports import generate_financial_improvement_plan_pdf
 from ..fiap_constants import FIAP_CATEGORIES, STANDARD_GAPS, STANDARD_FSPS, STANDARD_FACILITIES, STANDARD_ROADMAP_STEPS
 
 logger = logging.getLogger(__name__)
@@ -249,6 +248,7 @@ class FinancialImprovementActionPlanViewSet(ProgrammeManagerReadOnlyMixin, Viewe
         fname = _safe_filename(f"FIAP_{safe_name}_{plan.assessment_date}.pdf")
         dl = request.query_params.get('dl')
         
+        from ..pdf_reports import generate_financial_improvement_plan_pdf
         pdf_bytes = generate_financial_improvement_plan_pdf(plan)
         resp = HttpResponse(pdf_bytes, content_type='application/pdf')
         disposition = 'attachment' if dl else 'inline'

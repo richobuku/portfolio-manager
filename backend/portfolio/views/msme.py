@@ -8,7 +8,6 @@ from rest_framework.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Count, Sum, Q, Max
 from django.http import HttpResponse
-import pandas as pd
 
 from ..models import (
     MSME, Cohort, ProgrammeGroup, MSMEGrowthSnapshot,
@@ -635,6 +634,7 @@ class MSMEViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
 
         # Read file (CSV or Excel)
         try:
+            import pandas as pd
             raw_bytes = file.read()
             if file.name.endswith('.csv'):
                 df = pd.read_csv(io.BytesIO(raw_bytes))

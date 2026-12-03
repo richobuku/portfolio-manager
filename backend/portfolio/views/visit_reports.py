@@ -8,6 +8,7 @@ from django.db.models import Q, Case, When, Value, BooleanField, Count
 from django.http import HttpResponse
 
 from ..models import (
+    MSME, BusinessGrowthExpert,
     MSMEReport, GroupReport, GroupReportContribution, GroupReportAttendance,
     MSMEGrowthSnapshot,
 )
@@ -23,6 +24,34 @@ from .mixins import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Heavy narrative TextFields excluded by MSMEReportListSerializer + unused joined columns
+_REPORT_LIST_DEFERRED_FIELDS = (
+    'business_overview',
+    'challenges_identified',
+    'recommendations',
+    'action_plan',
+    'next_steps',
+    'additional_notes',
+    'advice_delivered',
+    'concrete_takeaway',
+    'msme_visible_next_step',
+    'data_collection_challenges',
+    'owner_certainty_observation',
+    'visit_objectives',
+    'tools_provided',
+    'stated_purpose',
+    *[
+        f'msme__{f.name}'
+        for f in MSME._meta.concrete_fields
+        if f.name not in ('id', 'business_name', 'msme_code')
+    ],
+    *[
+        f'bge__{f.name}'
+        for f in BusinessGrowthExpert._meta.concrete_fields
+        if f.name not in ('id', 'name')
+    ],
+)
 
 
 class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, viewsets.ModelViewSet):
@@ -99,6 +128,10 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
             )
 
         qs = qs.select_related('msme', 'bge', 'template', 'payment_submitted_by')
+        if self.action == 'list':
+            qs = qs.defer('submitted_pdf_data', *_REPORT_LIST_DEFERRED_FIELDS)
+        else:
+            qs = qs.defer('submitted_pdf_data', 'bge__signature_data', 'msme__diagnostic_data')
 
         ordering = self.request.query_params.get('ordering')
         if ordering:

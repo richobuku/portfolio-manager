@@ -1,3 +1,4 @@
+from decimal import Decimal
 import logging
 import os
 from rest_framework import viewsets, status
@@ -16,7 +17,10 @@ from django.utils import timezone
 # "Name <addr>" sender string, not a valid inbound recipient address.
 _ADMIN_NOTIFY_EMAIL = os.environ.get('ADMIN_EMAIL', '').strip()
 
-from ..models import WorkOrder, WorkOrderSubmission, WorkOrderPayment, WorkOrderAttachment
+from ..models import (
+    WorkOrder, WorkOrderSubmission, WorkOrderPayment, WorkOrderAttachment,
+    MSMEReport, GroupReport, BusinessGrowthExpert,
+)
 from ..serializers import (
     WorkOrderSerializer, WorkOrderListSerializer, WorkOrderSubmissionSerializer,
     WorkOrderPaymentSerializer, WorkOrderAttachmentSerializer,
@@ -63,14 +67,18 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
             raise PermissionDenied("Work order management requires administrator or Programme Manager access.")
 
     def get_queryset(self):
-        from django.db.models import Sum, Q, Case, When, Value, BooleanField, DecimalField
+        from django.db.models import Sum, Q, Case, When, Value, BooleanField, DecimalField, Prefetch
         from django.db.models.functions import Coalesce
         user = self.request.user
+        _bge_slim = BusinessGrowthExpert.objects.defer('signature_data')
         qs = (
             WorkOrder.objects
             .select_related('bge', 'group', 'supported_bge', 'created_by', 'payment_submitted_by')
-            .prefetch_related('co_bges', 'participant_bges')
-            .defer('signed_pdf_data')
+            .prefetch_related(
+                Prefetch('co_bges', queryset=_bge_slim),
+                Prefetch('participant_bges', queryset=_bge_slim),
+            )
+            .defer('signed_pdf_data', 'bge__signature_data', 'supported_bge__signature_data')
             .annotate(
                 annotated_total_paid=Coalesce(
                     Sum('payments__amount'),
@@ -1067,23 +1075,44 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         if not (user.is_staff or user.is_superuser or _managed_groups(user) is not None):
             raise PermissionDenied("Only admins and managers can view confirmed payments summary.")
 
-        # Work Orders confirmed
-        wo_qs = WorkOrder.objects.filter(payment_confirmed_by_bge=True).select_related('bge').order_by('-payment_confirmed_at')[:20]
-        # Reports confirmed
-        r_qs = MSMEReport.objects.filter(payment_confirmed_by_bge=True).select_related('msme', 'bge').order_by('-payment_confirmed_at')[:20]
-        # Group reports confirmed
-        gr_qs = GroupReport.objects.filter(payment_confirmed_by_bge=True).select_related('group', 'team_lead').order_by('-payment_confirmed_at')[:20]
+        # Work Orders confirmed (defer bytea columns)
+        wo_qs = (
+            WorkOrder.objects
+            .filter(payment_confirmed_by_bge=True)
+            .select_related('bge')
+            .defer('signed_pdf_data', 'bge__signature_data')
+            .order_by('-payment_confirmed_at')[:20]
+        )
+        # Reports confirmed (defer bytea + heavy MSME JSONB)
+        r_qs = (
+            MSMEReport.objects
+            .filter(payment_confirmed_by_bge=True)
+            .select_related('msme', 'bge')
+            .defer('submitted_pdf_data', 'bge__signature_data', 'msme__diagnostic_data')
+            .order_by('-payment_confirmed_at')[:20]
+        )
+        # Group reports confirmed (defer bytea)
+        gr_qs = (
+            GroupReport.objects
+            .filter(payment_confirmed_by_bge=True)
+            .select_related('group', 'team_lead')
+            .defer('team_lead__signature_data')
+            .order_by('-payment_confirmed_at')[:20]
+        )
 
         items = []
         for wo in wo_qs:
-            gross = wo.rate_per_day * wo.max_days
+            rate = wo.rate_per_day if wo.rate_per_day is not None else Decimal('0')
+            days = Decimal(str(wo.max_days if wo.max_days is not None else 0))
+            gross = rate * days
+            wht = int(gross * Decimal('0.06'))
             items.append({
                 'type': 'work_order',
                 'id': wo.id,
                 'title': f"Work Order {wo.work_order_number}",
-                'bge_name': wo.bge.name,
-                'bge_code': wo.bge.bge_code,
-                'amount': gross - int(gross * 0.06),
+                'bge_name': wo.bge.name if wo.bge else "",
+                'bge_code': wo.bge.bge_code if wo.bge else "",
+                'amount': int(gross) - wht,
                 'reference': wo.payment_reference,
                 'confirmed_at': wo.payment_confirmed_at,
             })
@@ -1091,9 +1120,9 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
             items.append({
                 'type': 'visit_report',
                 'id': r.id,
-                'title': f"Visit Report — {r.msme.business_name}",
-                'bge_name': r.bge.name,
-                'bge_code': r.bge.bge_code,
+                'title': f"Visit Report — {r.msme.business_name if r.msme else 'Unknown MSME'}",
+                'bge_name': r.bge.name if r.bge else "",
+                'bge_code': r.bge.bge_code if r.bge else "",
                 'amount': None,
                 'reference': r.payment_reference,
                 'confirmed_at': r.payment_confirmed_at,
@@ -1102,7 +1131,7 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
             items.append({
                 'type': 'group_report',
                 'id': gr.id,
-                'title': f"Group Report — {gr.group.name}",
+                'title': f"Group Report — {gr.group.name if gr.group else 'Group'}",
                 'bge_name': gr.team_lead.name if gr.team_lead else "Team Lead",
                 'bge_code': gr.team_lead.bge_code if gr.team_lead else "",
                 'amount': None,
@@ -1110,7 +1139,8 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
                 'confirmed_at': gr.payment_confirmed_at,
             })
 
-        items.sort(key=lambda x: x['confirmed_at'] or timezone.now(), reverse=True)
+        epoch_min = timezone.make_aware(timezone.datetime(1970, 1, 1))
+        items.sort(key=lambda x: x['confirmed_at'] or epoch_min, reverse=True)
         return Response({'confirmed_payments': items[:30]})
 
 
