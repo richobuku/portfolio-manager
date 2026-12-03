@@ -30,6 +30,11 @@ from .views import (
 )
 from .auth_views import health_check_view, login_view, logout_view, google_login_view, request_password_reset, confirm_password_reset, change_password_view
 from .views.smart_assign import smart_assign, smart_assign_export
+from .views.notifications import (
+    submission_checks_list_view,
+    admin_notifications_view,
+    admin_notifications_mark_read_view,
+)
 from .blockchain.api_views import (
     BlockchainTransactionViewSet, SmartContractViewSet, TokenViewSet,
     MSMEFundingContractViewSet, InvestmentPoolViewSet, DecentralizedIdentityViewSet,
@@ -113,6 +118,10 @@ urlpatterns = [
     path('api/bges/upload-photo/', upload_bge_photo_view, name='bge_upload_photo'),
     path('api/bges/photos/', list_bge_photos_view, name='bge_list_photos'),
     path('api/bges/photos/<int:photo_id>/download/', download_bge_photo_view, name='bge_download_photo'),
+    # Phase 3e: Submission completeness checks & admin notifications
+    path('api/submission-checks/', submission_checks_list_view, name='submission_checks_list'),
+    path('api/notifications/', admin_notifications_view, name='admin_notifications'),
+    path('api/notifications/mark-read/', admin_notifications_mark_read_view, name='admin_notifications_mark_read'),
     # Diagnostic Analytics & Progress Reporting
     path('api/diagnostics/analytics/summary/', DiagnosticSummaryAnalyticsView.as_view(), name='diagnostic_summary_analytics'),
     path('api/diagnostics/analytics/cohorts/', DiagnosticCohortComparisonView.as_view(), name='diagnostic_cohort_analytics'),

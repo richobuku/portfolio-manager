@@ -9,6 +9,7 @@ from .models import (
     ProgrammeGroup, MSMEGrowthSnapshot, VisitReportTemplate,
     TrainingFacilitationAssignment, TrainingReport,
     WorkOrder, WorkOrderSubmission, WorkOrderPayment, WorkOrderAttachment,
+    SubmissionCheck, AdminNotification, NotificationSettings, UserNotificationPreference,
 )
 
 # ── Brand the admin to match the PRUDEV II frontend ──────────────────────────
@@ -421,4 +422,34 @@ class WorkOrderPaymentAdmin(admin.ModelAdmin):
     list_filter = ('payment_date', 'confirmed_by_bge', 'created_at')
     search_fields = ('work_order__work_order_number', 'reference', 'notes')
     readonly_fields = ('created_at',)
+
+
+@admin.register(SubmissionCheck)
+class SubmissionCheckAdmin(admin.ModelAdmin):
+    list_display = ('id', 'trigger', 'bge', 'status', 'content_type', 'object_id', 'created_at', 'notified_bge_at', 'notified_admin_at')
+    list_filter = ('status', 'trigger', 'created_at')
+    search_fields = ('bge__name', 'bge__bge_code', 'object_id')
+    readonly_fields = ('created_at', 'notified_bge_at', 'notified_admin_at', 'digested_hourly_at')
+
+
+@admin.register(AdminNotification)
+class AdminNotificationAdmin(admin.ModelAdmin):
+    list_display = ('id', 'recipient', 'title', 'status', 'is_read', 'created_at')
+    list_filter = ('status', 'is_read', 'created_at')
+    search_fields = ('recipient__username', 'title', 'message')
+    readonly_fields = ('created_at',)
+
+
+@admin.register(NotificationSettings)
+class NotificationSettingsAdmin(admin.ModelAdmin):
+    list_display = ('id', 'email_enabled', 'sms_enabled', 'push_enabled', 'in_app_enabled', 'updated_at')
+    readonly_fields = ('updated_at',)
+
+
+@admin.register(UserNotificationPreference)
+class UserNotificationPreferenceAdmin(admin.ModelAdmin):
+    list_display = ('user', 'instant_in_app', 'instant_push', 'hourly_email', 'daily_summary_email', 'updated_at')
+    list_filter = ('instant_in_app', 'instant_push', 'hourly_email', 'daily_summary_email')
+    search_fields = ('user__username', 'user__email')
+    readonly_fields = ('updated_at',)
 

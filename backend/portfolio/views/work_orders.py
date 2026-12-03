@@ -177,11 +177,13 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         }
 
     def list(self, request, *args, **kwargs):
+        from .notifications import build_latest_checks_map
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
         items = page if page is not None else list(queryset)
         ctx = self.get_serializer_context()
         ctx['msme_lookup'] = self._build_msme_lookup(items)
+        ctx['latest_checks'] = build_latest_checks_map(WorkOrder, [wo.pk for wo in items])
         serializer = self.get_serializer(items, many=True, context=ctx)
         if page is not None:
             return self.get_paginated_response(serializer.data)
@@ -395,6 +397,13 @@ class WorkOrderViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         except Exception as e:
             logger.error('Failed to store signed work order PDF (wo id=%s): %s', work_order.id, e)
             # Signing is complete; PDF storage failure is non-fatal
+
+        # Phase 3e (T3): Check work order payment pack completeness & notify
+        try:
+            from ..submission_notifications import process_submission
+            process_submission(work_order, 'work_order_signed', bge=work_order.bge, actor=request.user)
+        except Exception:
+            logger.exception('Phase 3e submission check failed on WO sign (wo id=%s)', work_order.id)
 
         return Response(self.get_serializer(work_order).data)
 
@@ -1279,6 +1288,11 @@ class WorkOrderSubmissionViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
             raise ValidationError("Upload at least a timesheet or an invoice file.")
         instance = serializer.save(bge=bge, uploaded_by=self.request.user)
         self._apply_files(instance, timesheet, invoice)
+        try:
+            from ..submission_notifications import process_submission
+            process_submission(instance, 'work_order_submission_saved', bge=instance.bge, actor=self.request.user)
+        except Exception:
+            logger.exception('Phase 3e submission check failed on WO submission create (id=%s)', instance.id)
 
     def _check_owner_or_admin(self, instance):
         user = self.request.user
@@ -1294,6 +1308,11 @@ class WorkOrderSubmissionViewSet(ViewerReadOnlyMixin, viewsets.ModelViewSet):
         self._validate_file(invoice, 'Invoice')
         instance = serializer.save()
         self._apply_files(instance, timesheet, invoice)
+        try:
+            from ..submission_notifications import process_submission
+            process_submission(instance, 'work_order_submission_saved', bge=instance.bge, actor=self.request.user)
+        except Exception:
+            logger.exception('Phase 3e submission check failed on WO submission update (id=%s)', instance.id)
 
     def destroy(self, request, *args, **kwargs):
         self._check_owner_or_admin(self.get_object())

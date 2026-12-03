@@ -40,6 +40,7 @@ import EnterpriseImprovementPlanDialog from './EnterpriseImprovementPlanDialog';
 import BookTBIPMeetingDialog from './BookTBIPMeetingDialog';
 import FinancialImprovementPlanDialog from './FinancialImprovementPlanDialog';
 import BookFIAPMeetingDialog from './BookFIAPMeetingDialog';
+import CompletenessBadge from './CompletenessBadge';
 
 
 import { getErrorMessage } from '../utils/error';
@@ -3045,7 +3046,10 @@ export default function BGEDashboard({ token, currentUser, onLogout }) {
                         </TableCell>
                         <TableCell>
                           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-start' }}>
-                            <Chip label={r.status} size="small" color={STATUS_COLORS[r.status] || 'default'} />
+                            <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
+                              <Chip label={r.status} size="small" color={STATUS_COLORS[r.status] || 'default'} />
+                              <CompletenessBadge check={r.latest_check} />
+                            </Box>
                             {r.payment_status === 'submitted' && (
                               <Tooltip title={`Submitted for payment: ${r.payment_reference || 'N/A'}`}>
                                 <Chip label={r.payment_reference ? `Submitted: ${r.payment_reference}` : 'Submitted for Payment'} size="small" sx={{ bgcolor: '#FFF3E0', color: '#E65100', fontSize: 10, height: 20 }} />
@@ -3913,9 +3917,10 @@ export default function BGEDashboard({ token, currentUser, onLogout }) {
                             )}
                             <Typography variant="caption" color="text.secondary" display="block">{wo.location}</Typography>
                           </Box>
-                          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                             <Chip label={wo.status_display || wo.status} size="small"
                               color={wo.status === 'signed' ? 'success' : 'primary'} />
+                            <CompletenessBadge check={wo.latest_check} />
                             {wo.status === 'issued' && (
                               <Tooltip title={sigUrl ? 'Sign this work order' : 'Upload your signature first'}>
                                 <span>

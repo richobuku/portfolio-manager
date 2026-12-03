@@ -20,6 +20,14 @@ class WorkOrderSerializer(serializers.ModelSerializer):
     total_paid       = serializers.SerializerMethodField()
     outstanding      = serializers.SerializerMethodField()
     has_signed_pdf   = serializers.SerializerMethodField()
+    latest_check     = serializers.SerializerMethodField()
+
+    def get_latest_check(self, obj):
+        checks_map = self.context.get('latest_checks')
+        if checks_map is not None:
+            return checks_map.get(obj.pk)
+        from ..views.notifications import build_latest_checks_map
+        return build_latest_checks_map(WorkOrder, [obj.pk]).get(obj.pk)
 
     def get_has_signed_pdf(self, obj):
         if hasattr(obj, 'annotated_has_signed_pdf'):
