@@ -9,6 +9,14 @@ class MSMEReportSerializer(serializers.ModelSerializer):
     template_name = serializers.SerializerMethodField()
     payment_submitted_by_name = serializers.SerializerMethodField()
     has_submitted_pdf = serializers.SerializerMethodField()
+    latest_check = serializers.SerializerMethodField()
+
+    def get_latest_check(self, obj):
+        checks_map = self.context.get('latest_checks')
+        if checks_map is not None:
+            return checks_map.get(obj.pk)
+        from ..views.notifications import build_latest_checks_map
+        return build_latest_checks_map(MSMEReport, [obj.pk]).get(obj.pk)
 
     def get_template_name(self, obj):
         return obj.template.name if obj.template_id else None

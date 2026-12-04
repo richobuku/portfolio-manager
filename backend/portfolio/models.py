@@ -1080,6 +1080,7 @@ class MSMEReport(models.Model):
             models.Index(fields=['status', 'created_at'], name='idx_msmerep_status_created'),
             models.Index(fields=['payment_status'], name='idx_msmerep_payment_status'),
             models.Index(fields=['visit_date'], name='idx_msmerep_visit_date'),
+            models.Index(fields=['-visit_date', '-id'], name='idx_msmerep_visit_id_desc'),
         ]
 
     def __str__(self):
@@ -2347,6 +2348,185 @@ class EnterpriseImprovementPlanMeeting(models.Model):
 
     def __str__(self):
         return f"TBIP Meeting: {self.msme.name} on {self.scheduled_date} ({self.get_status_display()})"
+
+
+# ── Phase 3e: Submission Completeness Checks & Notifications ──────────────────
+
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
+
+
+class SubmissionCheck(models.Model):
+    """Stores the rules-based completeness check result for any BGE submission."""
+
+    STATUS_COMPLETE = 'COMPLETE'
+    STATUS_COMPLETE_WITH_WARNINGS = 'COMPLETE_WITH_WARNINGS'
+    STATUS_INCOMPLETE = 'INCOMPLETE'
+
+    STATUS_CHOICES = [
+        (STATUS_COMPLETE, 'Complete'),
+        (STATUS_COMPLETE_WITH_WARNINGS, 'Complete with Warnings'),
+        (STATUS_INCOMPLETE, 'Incomplete'),
+    ]
+
+    TRIGGER_CHOICES = [
+        ('msme_report_submitted', 'MSME Report Submitted'),
+        ('work_order_submission_saved', 'Work Order Timesheet/Invoice Saved'),
+        ('work_order_signed', 'Work Order Signed'),
+        ('group_report_submitted', 'Group Report Submitted'),
+        ('training_report_submitted', 'Training Report Submitted'),
+        ('mentor_report_submitted', 'Mentor Report Submitted'),
+        ('participant_training_report_submitted', 'Participant Training Report Submitted'),
+    ]
+
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    object_id = models.PositiveIntegerField()
+    content_object = GenericForeignKey('content_type', 'object_id')
+
+    bge = models.ForeignKey(
+        'BusinessGrowthExpert',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='submission_checks',
+    )
+    trigger = models.CharField(max_length=50, choices=TRIGGER_CHOICES)
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default=STATUS_INCOMPLETE)
+    items = models.JSONField(default=list, help_text='List of {item, status, message, fix} dicts')
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    notified_bge_at = models.DateTimeField(null=True, blank=True)
+    notified_admin_at = models.DateTimeField(null=True, blank=True)
+    digested_hourly_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['content_type', 'object_id', '-created_at'], name='idx_subchk_ct_obj_created'),
+            models.Index(fields=['bge', '-created_at'], name='idx_subchk_bge_created'),
+            models.Index(fields=['status', '-created_at'], name='idx_subchk_status_created'),
+            models.Index(fields=['created_at'], name='idx_subchk_created'),
+        ]
+
+    def __str__(self):
+        return f"SubmissionCheck #{self.pk} ({self.trigger} -> {self.status})"
+
+
+class AdminNotification(models.Model):
+    """In-app bell notification for admin / BDS Coordinator users."""
+
+    recipient = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name='admin_notifications'
+    )
+    submission_check = models.ForeignKey(
+        SubmissionCheck,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='admin_notifications',
+    )
+    title = models.CharField(max_length=255)
+    message = models.TextField(blank=True, default='')
+    status = models.CharField(
+        max_length=30,
+        choices=SubmissionCheck.STATUS_CHOICES,
+        default=SubmissionCheck.STATUS_COMPLETE,
+    )
+    link_url = models.CharField(max_length=500, blank=True, default='')
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['recipient', 'is_read', '-created_at'], name='idx_admnotif_rcpt_read_dt'),
+        ]
+
+    def __str__(self):
+        return f"Notification to {self.recipient.username}: {self.title[:60]}"
+
+
+class NotificationSettings(models.Model):
+    """Singleton admin-editable configuration for Phase 3e notifications."""
+
+    DEFAULT_SUBJECT_TEMPLATE = "Received: {ref} — {status_label}"
+    DEFAULT_BODY_TEMPLATE = (
+        "Dear {bge_name},\n\n"
+        "Thank you. We received your submission: {ref}{business_clause} on {received_at}.\n"
+        "Status: {status_label}\n\n"
+        "{items_section}"
+        "{incomplete_notice}"
+        "{support_contact}\n\n"
+        "PRUDEV II BDS Component"
+    )
+    DEFAULT_SMS_TEMPLATE = (
+        "PRUDEV II BDS: Received {ref} ({status_label}). {sms_summary} "
+        "Support: WhatsApp +256774963756."
+    )
+    DEFAULT_SUPPORT_CONTACT = "Reply to this email or WhatsApp the BDS Coordinator on +256774963756."
+
+    email_enabled = models.BooleanField(default=True, help_text='Enable BGE & admin emails (when global NOTIFICATIONS_ENABLED=true)')
+    sms_enabled = models.BooleanField(default=True, help_text='Enable BGE acknowledgement SMS (when global NOTIFICATIONS_ENABLED=true)')
+    push_enabled = models.BooleanField(default=True, help_text='Enable admin Web Push alerts')
+    in_app_enabled = models.BooleanField(default=True, help_text='Enable admin in-app bell notifications')
+
+    bge_ack_subject_template = models.CharField(
+        max_length=255,
+        default=DEFAULT_SUBJECT_TEMPLATE,
+        help_text='Placeholders: {ref}, {status_label}, {bge_name}, {business_name}',
+    )
+    bge_ack_body_template = models.TextField(
+        default=DEFAULT_BODY_TEMPLATE,
+        help_text=(
+            'Placeholders: {bge_name}, {ref}, {business_name}, {business_clause}, '
+            '{received_at}, {status_label}, {items_section}, {incomplete_notice}, {support_contact}'
+        ),
+    )
+    bge_ack_sms_template = models.TextField(
+        default=DEFAULT_SMS_TEMPLATE,
+        help_text='Placeholders: {ref}, {status_label}, {sms_summary}, {bge_name}',
+    )
+    support_contact = models.CharField(
+        max_length=255,
+        default=DEFAULT_SUPPORT_CONTACT,
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Notification Settings'
+        verbose_name_plural = 'Notification Settings'
+
+    @classmethod
+    def get_solo(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self):
+        return (
+            f"NotificationSettings (email={self.email_enabled}, sms={self.sms_enabled}, "
+            f"push={self.push_enabled}, in_app={self.in_app_enabled})"
+        )
+
+
+class UserNotificationPreference(models.Model):
+    """Per-admin-user notification channel preferences."""
+
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name='notification_preference'
+    )
+    instant_in_app = models.BooleanField(default=True)
+    instant_push = models.BooleanField(default=True)
+    hourly_email = models.BooleanField(default=True)
+    daily_summary_email = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'User Notification Preference'
+        verbose_name_plural = 'User Notification Preferences'
+
+    def __str__(self):
+        return f"Prefs({self.user.username})"
+
 
 
 

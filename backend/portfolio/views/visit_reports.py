@@ -8,6 +8,7 @@ from django.db.models import Q, Case, When, Value, BooleanField, Count
 from django.http import HttpResponse
 
 from ..models import (
+    MSME, BusinessGrowthExpert,
     MSMEReport, GroupReport, GroupReportContribution, GroupReportAttendance,
     MSMEGrowthSnapshot,
 )
@@ -24,6 +25,34 @@ from .mixins import (
 
 logger = logging.getLogger(__name__)
 
+# Heavy narrative TextFields excluded by MSMEReportListSerializer + unused joined columns
+_REPORT_LIST_DEFERRED_FIELDS = (
+    'business_overview',
+    'challenges_identified',
+    'recommendations',
+    'action_plan',
+    'next_steps',
+    'additional_notes',
+    'advice_delivered',
+    'concrete_takeaway',
+    'msme_visible_next_step',
+    'data_collection_challenges',
+    'owner_certainty_observation',
+    'visit_objectives',
+    'tools_provided',
+    'stated_purpose',
+    *[
+        f'msme__{f.name}'
+        for f in MSME._meta.concrete_fields
+        if f.name not in ('id', 'business_name', 'msme_code')
+    ],
+    *[
+        f'bge__{f.name}'
+        for f in BusinessGrowthExpert._meta.concrete_fields
+        if f.name not in ('id', 'name')
+    ],
+)
+
 
 class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, viewsets.ModelViewSet):
     serializer_class = MSMEReportSerializer
@@ -33,6 +62,18 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
         if self.action == 'list':
             return MSMEReportListSerializer
         return MSMEReportSerializer
+
+    def list(self, request, *args, **kwargs):
+        from .notifications import build_latest_checks_map
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = page if page is not None else list(queryset)
+        ctx = self.get_serializer_context()
+        ctx['latest_checks'] = build_latest_checks_map(MSMEReport, [r.pk for r in items])
+        serializer = self.get_serializer(items, many=True, context=ctx)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
 
     def get_queryset(self):
         user = self.request.user
@@ -99,6 +140,10 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
             )
 
         qs = qs.select_related('msme', 'bge', 'template', 'payment_submitted_by')
+        if self.action == 'list':
+            qs = qs.defer('submitted_pdf_data', *_REPORT_LIST_DEFERRED_FIELDS)
+        else:
+            qs = qs.defer('submitted_pdf_data', 'bge__signature_data', 'msme__diagnostic_data')
 
         ordering = self.request.query_params.get('ordering')
         if ordering:
@@ -227,6 +272,16 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
         # 3. Check if SMS summary should be sent
         self._maybe_send_visit_sms(report)
 
+        # 4. Phase 3e: Run completeness check & send BGE acknowledgement / admin alert
+        self._run_submission_check(report)
+
+    def _run_submission_check(self, report):
+        try:
+            from ..submission_notifications import process_submission
+            process_submission(report, 'msme_report_submitted', bge=report.bge, actor=self.request.user)
+        except Exception:
+            logger.exception('Phase 3e submission check failed for MSMEReport %s', report.id)
+
     def _maybe_send_visit_sms(self, report):
         """Send action summary SMS to MSME if requested in payload."""
         send_sms_flag = self.request.data.get('send_sms')
@@ -240,12 +295,16 @@ class MSMEReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, view
 
     def perform_update(self, serializer):
         instance = serializer.instance
+        prev_status = instance.status
         new_status = serializer.validated_data.get('status', instance.status)
         report = serializer.save()
         self._update_msme_gps(report)
 
-        if instance.status != 'submitted' and new_status == 'submitted':
+        if prev_status != 'submitted' and new_status == 'submitted':
             self._handle_submission(report)
+        elif prev_status == 'submitted' and new_status == 'submitted':
+            # Re-evaluate completeness when a BGE fixes fields on a submitted report
+            self._run_submission_check(report)
 
     @action(detail=True, methods=['post'], url_path='send-summary-sms')
     def send_summary_sms(self, request, pk=None):
@@ -872,7 +931,13 @@ class GroupReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, vie
                 "Cannot create a group report without a team lead. "
                 "Set a team lead on the group first."
             )
-        serializer.save(team_lead=bge)
+        report = serializer.save(team_lead=bge)
+        if report.status == 'submitted':
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(report, 'group_report_submitted', bge=report.team_lead, actor=user)
+            except Exception:
+                logger.exception('Phase 3e submission check failed for GroupReport %s', report.id)
 
     def perform_update(self, serializer):
         instance = self.get_object()
@@ -884,18 +949,19 @@ class GroupReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, vie
 
         # Stamp lifecycle timestamps when status transitions
         from django.utils import timezone
+        prev_status = instance.status
         new_status = serializer.validated_data.get('status', instance.status)
         extra = {}
-        if instance.status != 'submitted' and new_status == 'submitted':
+        if prev_status != 'submitted' and new_status == 'submitted':
             extra['submitted_at'] = timezone.now()
-        if instance.status != 'approved' and new_status == 'approved':
+        if prev_status != 'approved' and new_status == 'approved':
             if not (user.is_staff or user.is_superuser):
                 raise PermissionDenied("Only admins can mark a report as Approved.")
             extra['approved_at'] = timezone.now()
         report = serializer.save(**extra)
 
         # Snapshot the PDF on first submission so the copy is frozen at that moment.
-        if instance.status != 'submitted' and new_status == 'submitted':
+        if prev_status != 'submitted' and new_status == 'submitted':
             if not report.submitted_pdf:
                 try:
                     from ..pdf_reports import render_group_report
@@ -906,6 +972,11 @@ class GroupReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, vie
                     report.submitted_pdf.save(fname, ContentFile(pdf_bytes), save=True)
                 except Exception as e:
                     logger.error('Failed to snapshot group report PDF (report id=%s): %s', report.id, e)
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(report, 'group_report_submitted', bge=report.team_lead, actor=user)
+            except Exception:
+                logger.exception('Phase 3e submission check failed for GroupReport %s', report.id)
 
     def destroy(self, request, *args, **kwargs):
         if not (request.user.is_staff or request.user.is_superuser):

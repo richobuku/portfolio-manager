@@ -107,12 +107,13 @@ def _flatten_image(source):
     Flattens any alpha channel onto a solid white (255, 255, 255) background.
     source can be a filepath, bytes, BytesIO, or PIL Image.
     Returns an ImageReader with a pure RGB JPEG (no transparency, no smask).
-    Cached so this runs once per image.
+    Static filesystem paths (e.g. GIZ/GOPA/EU logos) are cached; raw bytes
+    and BytesIO streams are NOT cached to prevent unbounded RSS growth.
     """
     if source is None:
         return None
-    cache_key = source if isinstance(source, (str, bytes)) else getattr(source, 'name', id(source))
-    if cache_key in _FLATTENED_IMAGE_CACHE:
+    cache_key = source if isinstance(source, str) else None
+    if cache_key is not None and cache_key in _FLATTENED_IMAGE_CACHE:
         return _FLATTENED_IMAGE_CACHE[cache_key]
 
     try:
@@ -143,11 +144,13 @@ def _flatten_image(source):
         rgb_img.save(buf, format='JPEG', quality=95)
         buf.seek(0)
         reader = ImageReader(buf)
-        _FLATTENED_IMAGE_CACHE[cache_key] = reader
+        if cache_key is not None:
+            _FLATTENED_IMAGE_CACHE[cache_key] = reader
         return reader
     except Exception as exc:
         logger.warning("Failed to flatten image: %s", exc)
-        _FLATTENED_IMAGE_CACHE[cache_key] = None
+        if cache_key is not None:
+            _FLATTENED_IMAGE_CACHE[cache_key] = None
         return None
 
 

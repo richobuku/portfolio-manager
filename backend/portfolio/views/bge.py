@@ -9,7 +9,6 @@ from django.db.models import Count, Q
 from django.core.mail import EmailMultiAlternatives
 from django.conf import settings
 from django.http import HttpResponse
-import pandas as pd
 import io
 from pywebpush import webpush, WebPushException
 import json as _json
@@ -289,7 +288,7 @@ class BusinessGrowthExpertViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyM
     pagination_class = BGEPagination
 
     def get_queryset(self):
-        qs = BusinessGrowthExpert.objects.all()
+        qs = BusinessGrowthExpert.objects.defer('signature_data')
         s = self.request.query_params.get('status')
         if s:
             if s == 'active':
@@ -994,6 +993,7 @@ class BusinessGrowthExpertViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyM
             return Response({'error': 'Please upload an Excel file (.xlsx or .xls).'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
+            import pandas as pd
             df = pd.read_excel(io.BytesIO(file.read()))
         except Exception as e:
             return Response({'error': f'Could not read file: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)

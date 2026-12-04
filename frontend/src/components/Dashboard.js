@@ -43,6 +43,8 @@ import MSMEVisitSchedule from './MSMEVisitSchedule';
 import EnterpriseImprovementPlanDialog from './EnterpriseImprovementPlanDialog';
 import BookTBIPMeetingDialog from './BookTBIPMeetingDialog';
 import SelectSessionMsmesDialog from './SelectSessionMsmesDialog';
+import CompletenessBadge from './CompletenessBadge';
+import AdminNotificationBell from './AdminNotificationBell';
 import FinancialImprovementPlanDialog from './FinancialImprovementPlanDialog';
 import BookFIAPMeetingDialog from './BookFIAPMeetingDialog';
 import { FIAP_CATEGORIES } from '../fiap_constants';
@@ -6340,7 +6342,10 @@ export default function Dashboard({ token, currentUser, onLogout }) {
 
         const renderReportStatusChips = (r) => (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-start' }}>
-            <Chip label={r.status} size="small" color={REPORT_STATUS_COLORS[r.status] || 'default'} />
+            <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
+              <Chip label={r.status} size="small" color={REPORT_STATUS_COLORS[r.status] || 'default'} />
+              <CompletenessBadge check={r.latest_check} />
+            </Box>
             {r.payment_status === 'submitted' && (
               <Tooltip title={`Submitted for payment: ${r.payment_reference || 'N/A'}`}>
                 <Chip label={r.payment_reference ? `Submitted: ${r.payment_reference}` : 'Submitted'} size="small" sx={{ bgcolor: '#FFF3E0', color: '#E65100', fontSize: 10, height: 20 }} />
@@ -9434,6 +9439,7 @@ export default function Dashboard({ token, currentUser, onLogout }) {
                       size="small"
                       color={wo.status === 'signed' ? 'success' : wo.status === 'issued' ? 'primary' : 'default'}
                     />
+                    <CompletenessBadge check={wo.latest_check} />
 
                     {/* Payment Status Badges */}
                     {wo.payment_status === 'submitted_for_payment' && (
@@ -12768,12 +12774,13 @@ PRUDEV II BDS Team`
             aria-label="Open navigation menu">
             <MenuIcon />
           </IconButton>
-          <Box sx={{ minWidth: 0 }}>
+          <Box sx={{ minWidth: 0, flex: 1 }}>
             <Typography variant="subtitle1" fontWeight={700} noWrap>PRUDEV II</Typography>
             <Typography variant="caption" sx={{ display: 'block', color: 'rgba(255,255,255,0.7)', lineHeight: 1 }} noWrap>
               {orderedNav.find(item => item.key === section)?.label || 'Dashboard'}
             </Typography>
           </Box>
+          {currentUser?.is_staff && <AdminNotificationBell token={token} iconColor="#fff" />}
         </Toolbar>
       </AppBar>
 
@@ -12800,6 +12807,11 @@ PRUDEV II BDS Team`
         minWidth: 0,
         overflowX: 'hidden',
       }}>
+        {currentUser?.is_staff && (
+          <Box sx={{ display: { xs: 'none', md: 'flex' }, justifyContent: 'flex-end', alignItems: 'center', mb: 1 }}>
+            <AdminNotificationBell token={token} iconColor={BRAND.primaryDark || '#1A2E42'} />
+          </Box>
+        )}
         {loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
         {sectionMap[section]?.()}
       </Box>

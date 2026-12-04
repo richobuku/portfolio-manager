@@ -253,8 +253,10 @@ if GMAIL_APP_PASSWORD:
     # Properly configured — use SMTP
     EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 elif DEBUG:
-    # Local development: print emails to the console so devs can iterate
-    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+    # Local development: default to console, or allow local file-based email capture
+    EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
+    if os.environ.get('EMAIL_FILE_PATH'):
+        EMAIL_FILE_PATH = os.environ.get('EMAIL_FILE_PATH')
 else:
     # Production with NO password configured: do NOT silently fall through
     # to console (which drops every email into stdout). Instead, leave the
@@ -415,3 +417,53 @@ if not VAPID_PUBLIC_KEY or not VAPID_PRIVATE_KEY:
         "Web Push notifications will be disabled until these environment variables are configured.",
         stacklevel=2,
     )
+
+# Phase 3e submission notifications global kill switch.
+# Defaults to False in production until Richard enables it via Render env var.
+NOTIFICATIONS_ENABLED = os.environ.get('NOTIFICATIONS_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes')
+
+# Structured logging to stdout so Render captures unhandled 500 tracebacks
+# even when DEBUG=False (Django's default django.request logger otherwise
+# routes ERROR records to mail_admins instead of stdout).
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'standard': {
+            'format': '%(asctime)s [%(levelname)s] %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'stream': 'ext://sys.stdout',
+            'formatter': 'standard',
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': os.environ.get('LOG_LEVEL', 'WARNING'),
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+        'django.server': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+        'portfolio': {
+            'handlers': ['console'],
+            'level': os.environ.get('PORTFOLIO_LOG_LEVEL', 'INFO'),
+            'propagate': False,
+        },
+    },
+}

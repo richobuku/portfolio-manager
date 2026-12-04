@@ -17,8 +17,6 @@ from .mixins import (
     ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin,
     _managed_groups, _is_viewer, _is_programme_manager, _safe_filename,
 )
-from ..pdf_reports import generate_enterprise_improvement_plan_pdf
-from ..excel_reports import generate_enterprise_improvement_plan_excel
 from ..tbip_meeting_service import (
     build_tbip_meeting_ics,
     send_tbip_meeting_invite,
@@ -363,6 +361,7 @@ class EnterpriseImprovementPlanViewSet(ProgrammeManagerReadOnlyMixin, ViewerRead
     def export_pdf(self, request, pk=None):
         """Generates and downloads the official PRUDEV II TBIP PDF."""
         plan = self.get_object()
+        from ..pdf_reports import generate_enterprise_improvement_plan_pdf
         pdf_bytes = generate_enterprise_improvement_plan_pdf(plan)
         filename = f"TBIP_{_safe_filename(plan.msme.name)}_{plan.assessment_date}.pdf"
 
@@ -374,6 +373,7 @@ class EnterpriseImprovementPlanViewSet(ProgrammeManagerReadOnlyMixin, ViewerRead
     def export_excel(self, request, pk=None):
         """Generates and downloads the Excel workbook matching the assessment template."""
         plan = self.get_object()
+        from ..excel_reports import generate_enterprise_improvement_plan_excel
         excel_bytes = generate_enterprise_improvement_plan_excel(plan)
         filename = f"TBIP_{_safe_filename(plan.msme.name)}_{plan.assessment_date}.xlsx"
 

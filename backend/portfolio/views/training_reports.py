@@ -97,20 +97,33 @@ class TrainingReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, 
             bge = self.request.user.bge_profile
         except Exception:
             pass
-        serializer.save(bge=bge)
+        report = serializer.save(bge=bge)
+        if report.status == 'submitted':
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(report, 'training_report_submitted', bge=report.bge, actor=self.request.user)
+            except Exception:
+                pass
 
     def perform_update(self, serializer):
         user = self.request.user
         report = self.get_object()
+        prev_status = report.status
         new_status = serializer.validated_data.get('status')
         # Prevent non-admins from self-reverting a submitted report back to draft
-        if new_status == 'draft' and report.status == 'submitted':
+        if new_status == 'draft' and prev_status == 'submitted':
             if not (user.is_staff or user.is_superuser):
                 raise PermissionDenied("Only admins can revert a submitted report.")
         data = {}
-        if new_status == 'submitted' and report.status != 'submitted':
+        if new_status == 'submitted' and prev_status != 'submitted':
             data['submitted_at'] = timezone.now()
-        serializer.save(**data)
+        updated = serializer.save(**data)
+        if new_status == 'submitted' and prev_status != 'submitted':
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(updated, 'training_report_submitted', bge=updated.bge, actor=user)
+            except Exception:
+                pass
 
     @action(detail=True, methods=['post'], url_path='revert')
     def revert(self, request, pk=None):
@@ -196,13 +209,27 @@ class AnnualReviewReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMix
             bge = self.request.user.bge_profile
         except Exception:
             pass
-        serializer.save(bge=bge)
+        report = serializer.save(bge=bge)
+        if report.status == 'submitted':
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(report, 'mentor_report_submitted', bge=report.bge, actor=self.request.user)
+            except Exception:
+                pass
 
     def perform_update(self, serializer):
+        prev_status = serializer.instance.status
+        new_status = serializer.validated_data.get('status')
         data = {}
-        if serializer.validated_data.get('status') == 'submitted':
+        if new_status == 'submitted':
             data['submitted_at'] = timezone.now()
-        serializer.save(**data)
+        updated = serializer.save(**data)
+        if new_status == 'submitted' and prev_status != 'submitted':
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(updated, 'mentor_report_submitted', bge=updated.bge, actor=self.request.user)
+            except Exception:
+                pass
 
 
 class MentorTrainingReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyMixin, viewsets.ModelViewSet):
@@ -273,13 +300,27 @@ class MentorTrainingReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerReadOnlyM
             raise
         except Exception:
             pass
-        serializer.save(bge=bge)
+        report = serializer.save(bge=bge)
+        if report.status == 'submitted':
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(report, 'mentor_report_submitted', bge=report.bge, actor=self.request.user)
+            except Exception:
+                pass
 
     def perform_update(self, serializer):
+        prev_status = serializer.instance.status
+        new_status = serializer.validated_data.get('status')
         data = {}
-        if serializer.validated_data.get('status') == 'submitted':
+        if new_status == 'submitted':
             data['submitted_at'] = timezone.now()
-        serializer.save(**data)
+        updated = serializer.save(**data)
+        if new_status == 'submitted' and prev_status != 'submitted':
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(updated, 'mentor_report_submitted', bge=updated.bge, actor=self.request.user)
+            except Exception:
+                pass
 
     @action(detail=True, methods=['post'], url_path='revert')
     def revert(self, request, pk=None):
@@ -358,13 +399,27 @@ class BGEParticipantTrainingReportViewSet(ProgrammeManagerReadOnlyMixin, ViewerR
             bge = self.request.user.bge_profile
         except Exception:
             pass
-        serializer.save(bge=bge)
+        report = serializer.save(bge=bge)
+        if report.status == 'submitted':
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(report, 'mentor_report_submitted', bge=report.bge, actor=self.request.user)
+            except Exception:
+                pass
 
     def perform_update(self, serializer):
+        prev_status = serializer.instance.status
+        new_status = serializer.validated_data.get('status')
         data = {}
-        if serializer.validated_data.get('status') == 'submitted':
+        if new_status == 'submitted':
             data['submitted_at'] = timezone.now()
-        serializer.save(**data)
+        updated = serializer.save(**data)
+        if new_status == 'submitted' and prev_status != 'submitted':
+            try:
+                from ..submission_notifications import process_submission
+                process_submission(updated, 'mentor_report_submitted', bge=updated.bge, actor=self.request.user)
+            except Exception:
+                pass
 
     @action(detail=True, methods=['post'], url_path='revert')
     def revert(self, request, pk=None):

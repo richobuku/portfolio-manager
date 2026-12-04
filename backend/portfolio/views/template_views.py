@@ -4,7 +4,6 @@ from django.contrib import messages
 from django.http import JsonResponse, HttpResponse
 from django.core.paginator import Paginator
 from ..models import Portfolio, Investment, Transaction, MSME, BusinessGrowthExpert, SupportRequest, TrainingSession, Attendance, TrainingTopic
-import pandas as pd
 import os
 from django.conf import settings
 from datetime import datetime
@@ -227,6 +226,7 @@ def upload_msme_data(request):
             pass
         
         try:
+            import pandas as pd
             df = pd.read_excel(excel_file)
             success_count = 0
             error_count = 0
@@ -460,6 +460,7 @@ def upload_bge_data(request):
             pass
         
         try:
+            import pandas as pd
             df = pd.read_excel(excel_file)
             success_count = 0
             error_count = 0
@@ -670,6 +671,7 @@ def export_bge_excel(request):
             'Years of Experience': bge.years_of_experience,
             'Status': bge.get_status_display(),
         })
+    import pandas as pd
     df = pd.DataFrame(data)
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
@@ -740,6 +742,7 @@ def export_msme_excel(request):
             'Employee Count': msme.employee_count,
             'Investment Needed': msme.investment_needed,
         })
+    import pandas as pd
     df = pd.DataFrame(data)
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:

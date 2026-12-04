@@ -77,6 +77,9 @@ export const API_ENDPOINTS = {
   DIAGNOSTIC_SUMMARY:        `${API_BASE_URL}/api/diagnostics/analytics/summary/`,
   DIAGNOSTIC_COHORTS:        `${API_BASE_URL}/api/diagnostics/analytics/cohorts/`,
   DIAGNOSTIC_EXPORT_EXCEL:   `${API_BASE_URL}/api/diagnostics/analytics/export-excel/`,
+  SUBMISSION_CHECKS:         `${API_BASE_URL}/api/submission-checks/`,
+  NOTIFICATIONS:             `${API_BASE_URL}/api/notifications/`,
+  NOTIFICATIONS_MARK_READ:   `${API_BASE_URL}/api/notifications/mark-read/`,
 };
 
 export const EXPERT_SEND_EMAIL_URL  = (id) => `${API_BASE_URL}/api/experts/${id}/send-email/`;
