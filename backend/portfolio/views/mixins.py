@@ -21,10 +21,10 @@ def _is_viewer(user):
         return False
     if user.is_staff or user.is_superuser:
         return False
-    if user.groups.filter(name='Viewer').exists():
-        return True
     if hasattr(user, 'cohort_admin_profile') or hasattr(user, 'bge_profile'):
         return False
+    if user.groups.filter(name='Viewer').exists():
+        return True
     try:
         sec = user.security_profile
         if getattr(sec, 'viewer_approved', False):
